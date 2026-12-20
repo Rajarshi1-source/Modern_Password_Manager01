@@ -1,5 +1,5 @@
 # Core Django
-Django==5.2.18
+Django==5.2.20
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 
