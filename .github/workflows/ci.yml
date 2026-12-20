@@ -169,7 +169,7 @@ jobs:
           # safety runs in its own environment: it caps filelock <4, and the
           # fixed filelock is 4.3.0+. Installed here it would downgrade it in
           # the environment the tests run in.
-          pipx install "safety==2.3.5"
+          pipx install --python "$(which python)" "safety==2.3.5"
           pip install --no-cache-dir pytest pytest-django pytest-cov flake8 black isort bandit
           # Show what we actually used vs what's left.
           df -h /
