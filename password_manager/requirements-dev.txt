@@ -11,7 +11,7 @@ factory-boy>=3.3.0
 
 # Security Audits
 pip-audit>=2.10.0
-safety>=3.8.1
+# `safety` requires filelock<4 (requirements.txt needs >=4.3.0): run it with `pipx run safety`.
 
 # Profiling & Debugging
 django-silk>=5.4.3

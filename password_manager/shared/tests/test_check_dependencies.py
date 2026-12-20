@@ -6,7 +6,9 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
+
+from shared.models import DependencyVersion
 
 RUN = 'shared.management.commands.check_dependencies.subprocess.run'
 REPORT = {
@@ -50,3 +52,25 @@ class CheckDependenciesTests(SimpleTestCase):
         for audit in (CompletedProcess([], 1, '', 'network down'), FileNotFoundError('pip-audit')):
             with self.subTest(audit=audit), fake_run(audit), self.assertRaises(CommandError):
                 call_command('check_dependencies', stdout=StringIO())
+
+
+class SaveResultsTests(TestCase):
+    def save(self, report):
+        with fake_run(CompletedProcess([], 1, json.dumps(report), '')):
+            call_command('check_dependencies', '--save', stdout=StringIO())
+
+    def test_an_outdated_package_keeps_its_finding(self):
+        self.save(REPORT)
+        saved = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertTrue(saved.has_vulnerabilities)
+        self.assertEqual(saved.vulnerability_count, 1)
+        self.assertEqual(saved.vulnerability_details[0]['vulnerability_id'], 'CVE-1')
+        self.assertTrue(saved.update_available)
+        self.assertEqual(saved.latest_version, '2.0')
+
+    def test_a_package_no_longer_reported_is_cleared(self):
+        self.save(REPORT)
+        self.save({'dependencies': []})
+        saved = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertFalse(saved.has_vulnerabilities)
+        self.assertEqual(saved.vulnerability_count, 0)

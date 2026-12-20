@@ -39,9 +39,10 @@ class Command(BaseCommand):
                 raise CommandError('the account was not locked from a recovery notice; refusing')
             if leaves_no_recovery_factor(user) and not opts['revoke_last_recovery_factor']:
                 raise CommandError(
-                    'whoever caused the lock may hold every recovery factor this account has. '
-                    'Revoking them leaves the owner no way into the vault, and keeping them leaves '
-                    'it open to that person. The account stays locked; to unlock anyway, pass '
+                    'no recovery factor would remain: whoever caused the lock may hold every one '
+                    'this account has, or the vault key was replaced and that removed them. The '
+                    'owner could open the vault only with the master password it is wrapped under. '
+                    'The account stays locked; to unlock anyway, pass '
                     '--revoke-last-recovery-factor.'
                 )
             revoked, restored = unlock_locked_account(user, opts['operator'], opts['reason'])

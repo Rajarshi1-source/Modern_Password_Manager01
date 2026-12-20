@@ -57,12 +57,17 @@ describe('exporting', () => {
     });
   });
 
-  it('says how many items are missing, and does not claim a verified export', async () => {
-    decryptEnvelope.mockImplementation(async (id) => (id === 'a' ? { name: 'A' } : { _staleDek: true }));
-    render(<ExportVault />);
+  it.each([['_staleDek'], ['_legacyPlaintext']])('says how many items are missing for a %s marker', async (marker) => {
+    decryptEnvelope.mockImplementation(async (id) => (id === 'a' ? { name: 'A' } : { [marker]: true }));
+    const { rerender } = render(<ExportVault />);
     fireEvent.click(screen.getByRole('button', { name: /Export 2 Items/ }));
     expect(await screen.findByText(/1 of 2 items could not be decrypted/)).toBeTruthy();
     expect(screen.queryByTestId('export-status')).toBeNull();
+
+    // The file does not change when the vault does.
+    useVault.mockReturnValue({ items: [{}, {}, {}] });
+    rerender(<ExportVault />);
+    expect(screen.getByText(/1 of 2 items could not be decrypted/)).toBeTruthy();
   });
 
   it('reports a full export as complete', async () => {
