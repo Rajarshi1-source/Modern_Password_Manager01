@@ -39,6 +39,7 @@ from auth_module.quantum_recovery_models import RecoveryAttempt, RecoveryAuditLo
 from auth_module.time_locked_models import TimeLockedRecovery
 from auth_module.login_verifier import (
     is_login_verifier,
+    lock_sessions,
     revoke_sessions,
     set_login_verifier,
 )
@@ -217,16 +218,19 @@ class VaultKeyReplaceView(APIView):
     throttle_classes = [RecoveryThrottle]
 
     def post(self, request):
-        user = request.user
         blob = request.data.get('blob')
         retired_key = request.data.get('retired_key')
         login_verifier = request.data.get('login_verifier')
         if not _valid_envelope(blob) or not is_login_verifier(login_verifier):
             return Response({'error': 'invalid request'}, status=400)
-        if not user.check_password(login_verifier):
-            return Response({'error': 'Incorrect master password.'}, status=403)
 
         with transaction.atomic():
+            # The account first, then the key: every path that takes both locks
+            # uses this order. Checked on the locked row, since a recovery or a
+            # lock of the account may have committed after this request signed in.
+            user = User.objects.select_for_update().get(pk=request.user.pk)
+            if not user.is_active or not user.check_password(login_verifier):
+                return Response({'error': 'Incorrect master password.'}, status=403)
             row = VaultWrappedDEK.objects.select_for_update().filter(user=user).first()
             if row is None:
                 return Response({'error': 'vault key not found'}, status=404)
@@ -256,7 +260,7 @@ class VaultKeyReplaceView(APIView):
                 user=user, status=RecoveryWrappedDEK.Status.ACTIVE,
             ).update(status=RecoveryWrappedDEK.Status.REVOKED, revoked_at=now)
             TimeLockedRecovery.objects.filter(user=user, is_active=True).update(is_active=False)
-            revoke_sessions(user)
+            revoke_sessions(user, same_second=True)
             notify_recovery(user, 'vault_key_replaced', request)
             RecoveryAuditLog.objects.create(
                 user=user,
@@ -462,6 +466,8 @@ class WrappedDEKRecoveryRotateView(APIView):
             return Response({'error': 'recovery target not found'}, status=404)
 
         with transaction.atomic():
+            # Before the key's lock; see VaultKeyReplaceView.
+            lock_sessions(user.pk)
             try:
                 wrapped_row = (
                     VaultWrappedDEK.objects

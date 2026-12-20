@@ -10,8 +10,11 @@ from unittest.mock import patch
 import pytest
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
 
+from auth_module.login_verifier import access_token_revoked
 from auth_module.models import LoginVerifierState
 from auth_module.recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
 from auth_module.recovery_notice import acknowledge_exposure, create_notice
@@ -136,6 +139,31 @@ class TestReplaceKey:
         assert r.status_code == 403
         wrapped.refresh_from_db()
         assert wrapped.blob == OLD_BLOB
+
+    @pytest.mark.parametrize('change', ['password', 'lock'])
+    def test_refused_if_the_account_changed_after_sign_in(self, user, wrapped, exposed, change):
+        # request.user was read before a recovery or a lock committed.
+        stale = User.objects.get(pk=user.pk)
+        if change == 'password':
+            user.set_password(base64.b64encode(b'n' * 32).decode())
+        else:
+            user.is_active = False
+        user.save()
+        c = APIClient()
+        c.force_authenticate(user=stale)
+        assert c.post(REPLACE_URL, body(wrapped), format='json').status_code == 403
+        wrapped.refresh_from_db()
+        assert wrapped.blob == OLD_BLOB
+
+    def test_ends_a_session_issued_in_the_same_second(self, client, user, wrapped, exposed):
+        now = timezone.now().replace(microsecond=900000)
+        token = AccessToken.for_user(user)
+        token['iat'] = int(now.timestamp())
+        with patch('auth_module.login_verifier.timezone.now', return_value=now):
+            assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        assert access_token_revoked(user, token)
+        token['iat'] += 1
+        assert not access_token_revoked(user, token)
 
     def test_needs_the_current_dek_id(self, client, wrapped, exposed):
         r = client.post(REPLACE_URL, body(wrapped, dek_id=str(uuid.uuid4())), format='json')

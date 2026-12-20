@@ -882,6 +882,19 @@ class UnlockLockedAccountTests(TestCase):
         self.assertTrue(self.user.is_active)
         self.assertEqual(only.status, 'revoked')
 
+    def test_unlocking_after_a_key_replacement_needs_a_decision(self):
+        # The replacement removed every factor, so support has none to restore.
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        link = create_notice(self.user, 'vault_key_replaced').cancel_link
+        self.assertIn('Support cannot undo the replacement', mail.outbox[-1].body)
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        with self.assertRaises(CommandError):
+            self._unlock()
+        self._factor('recovery_key')  # enrolled before the period: a way back
+        self._unlock()
+        self.assertTrue(self.user.is_active)
+
     def test_unlock_restores_the_account_without_the_lockers_credentials(self):
         from auth_module.models import UserPasskey
         from auth_module.passkey_primary_recovery_models import PasskeyRecoveryBackup

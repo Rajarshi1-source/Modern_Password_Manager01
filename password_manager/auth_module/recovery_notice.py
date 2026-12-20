@@ -79,6 +79,11 @@ def _token_hash(token):
 
 
 def _cancel_effect(event):
+    if event == 'vault_key_replaced':
+        return ('it ends every session and locks the account until you restore '
+                'access through support. Support cannot undo the replacement: '
+                'the vault then opens only with the master password it was '
+                'replaced with')
     if event in COMPLETED_EVENTS:
         return ('it ends every session and locks the account until you '
                 'restore access through support')
@@ -343,15 +348,22 @@ def _settle_time_locked_rows(user, since, restored):
 
 
 def leaves_no_recovery_factor(user):
-    """True if revoking ``factors_to_revoke`` leaves no way back into the vault:
-    the server cannot open it, so only an active factor can."""
+    """True if the unlock would leave no way back into the vault but the master
+    password: the server cannot open it, so only an active factor can. That is
+    so if ``factors_to_revoke`` are the last ones, or if a key replacement in the
+    lock's period removed them all."""
+    from .models import RecoveryNotice
     from .recovery_models_v2 import RecoveryWrappedDEK
 
     revoke = factors_to_revoke(user)
     others = RecoveryWrappedDEK.objects.filter(
         user=user, status=RecoveryWrappedDEK.Status.ACTIVE,
     ).exclude(pk__in=revoke.values('pk'))
-    return revoke.exists() and not others.exists() and not factors_to_restore(user)
+    if others.exists() or factors_to_restore(user):
+        return False
+    _, since = _lock_period(user)
+    return revoke.exists() or (since is not None and RecoveryNotice.objects.filter(
+        user=user, event='vault_key_replaced', created_at__gte=since).exists())
 
 
 def unlock_locked_account(user, operator, reason):

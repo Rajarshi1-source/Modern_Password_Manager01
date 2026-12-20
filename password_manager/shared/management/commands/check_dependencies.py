@@ -11,6 +11,7 @@ Date: October 2025
 """
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from django.utils import timezone
 import subprocess
 import json
@@ -238,43 +239,44 @@ class Command(BaseCommand):
     def save_results(self, vulnerabilities, outdated):
         """Save results to database."""
         self.stdout.write('Saving results to database...')
-        
-        saved_count = 0
-        
-        try:
-            # Save vulnerabilities
-            for vuln in vulnerabilities:
+
+        found = {}
+        for vuln in vulnerabilities:
+            found.setdefault(vuln['package'], []).append(vuln)
+        now = timezone.now()
+        python = DependencyVersion.objects.filter(ecosystem='python')
+
+        with transaction.atomic():
+            # The scan covers every package, so one it no longer reports is clean.
+            python.filter(has_vulnerabilities=True).exclude(name__in=found).update(
+                has_vulnerabilities=False, vulnerability_count=0,
+                vulnerability_details=None, last_checked=now)
+            for name, vulns in found.items():
                 DependencyVersion.objects.update_or_create(
-                    package_name=vuln['package'],
+                    name=name, ecosystem='python',
                     defaults={
-                        'current_version': vuln['current_version'],
-                        'latest_version': vuln['fixed_versions'][0] if vuln['fixed_versions'] else None,
-                        'has_vulnerability': True,
-                        'vulnerability_id': vuln['vulnerability_id'],
-                        'vulnerability_severity': vuln['severity'],
-                        'last_checked': timezone.now()
+                        'current_version': vulns[0]['current_version'],
+                        'has_vulnerabilities': True,
+                        'vulnerability_count': len(vulns),
+                        'vulnerability_details': vulns,
+                        'last_checked': now,
                     }
                 )
-                saved_count += 1
-            
-            # Save outdated packages
+            # Says nothing about vulnerabilities, so it leaves those fields alone.
             for pkg in outdated:
                 DependencyVersion.objects.update_or_create(
-                    package_name=pkg['package'],
+                    name=pkg['package'], ecosystem='python',
                     defaults={
                         'current_version': pkg['current_version'],
                         'latest_version': pkg['latest_version'],
-                        'has_vulnerability': False,
-                        'last_checked': timezone.now()
+                        'update_available': True,
+                        'last_checked': now,
                     }
                 )
-                saved_count += 1
-            
-            self.stdout.write(self.style.SUCCESS(f'✅ Saved {saved_count} dependency records'))
-        
-        except Exception as e:
-            self.stdout.write(self.style.ERROR(f'Error saving results: {e}'))
-    
+
+        saved_count = len({*found, *(pkg['package'] for pkg in outdated)})
+        self.stdout.write(self.style.SUCCESS(f'✅ Saved {saved_count} dependency records'))
+
     def fix_vulnerabilities(self, vulnerabilities):
         """Automatically update vulnerable dependencies."""
         if not vulnerabilities:

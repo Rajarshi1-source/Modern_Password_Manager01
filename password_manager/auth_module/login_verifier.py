@@ -24,6 +24,7 @@ and, if it matches, replaces it with the verifier; from then on
 import base64
 import binascii
 import logging
+from datetime import timedelta
 
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
@@ -83,19 +84,25 @@ def mark_login_verifier(user):
     )
 
 
-def revoke_sessions(user):
+def revoke_sessions(user, same_second=False):
     """End every session of ``user`` after its credential was replaced
     through recovery or an email reset: blacklist its live refresh tokens,
     drop its legacy DRF token, and record the time so access tokens issued
-    before it are refused too (``access_token_revoked``)."""
+    before it are refused too (``access_token_revoked``).
+
+    ``same_second`` also refuses access tokens issued in the current second,
+    for a caller whose user is not signed in again at once."""
     from rest_framework.authtoken.models import Token
     from .models import LoginVerifierState
     # Taken before the scan below, so a refresh in flight either finishes
     # first (and its new token is in the scan) or waits and then finds its
     # presented token blacklisted (see lock_sessions).
     lock_sessions(user.pk)
+    revoked_at = timezone.now()
+    if same_second:
+        revoked_at = revoked_at.replace(microsecond=0) + timedelta(seconds=1)
     LoginVerifierState.objects.update_or_create(
-        user=user, defaults={'sessions_revoked_at': timezone.now()},
+        user=user, defaults={'sessions_revoked_at': revoked_at},
     )
     try:
         from rest_framework_simplejwt.token_blacklist.models import (
@@ -136,7 +143,8 @@ def access_token_revoked(user, token):
 
     Compares whole seconds (``iat`` has no fraction), so a token issued in
     the same second as the revocation is still accepted; that keeps a
-    sign-in right after a recovery working."""
+    sign-in right after a recovery working. ``revoke_sessions(same_second=True)``
+    closes that second."""
     from .models import LoginVerifierState
     revoked_at = (
         LoginVerifierState.objects.filter(user=user)

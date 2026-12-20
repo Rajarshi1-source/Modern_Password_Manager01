@@ -52,6 +52,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from auth_module.login_verifier import lock_sessions
 from auth_module.recovery_throttling import (
     RecoveryNoticeCancelThrottle,
     RecoveryThrottle,
@@ -304,8 +305,9 @@ class TimeLockedEnrollBundleView(APIView):
         with transaction.atomic():
             # The dek_id supplied must match the user's current
             # wrapped-DEK (proof-of-DEK-possession). Locking the row
-            # here prevents a concurrent master-password rotation from
-            # changing dek_id under us.
+            # here prevents a concurrent key replacement from changing
+            # dek_id under us. The account is locked before it, as there.
+            lock_sessions(request.user.pk)
             try:
                 wrapped = (
                     VaultWrappedDEK.objects

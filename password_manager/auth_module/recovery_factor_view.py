@@ -147,15 +147,16 @@ class RecoveryFactorListCreateView(APIView):
         # DRF's default 500 handler — we never echo str(exc) back.
         try:
             with transaction.atomic():
+                # The account first, then the key, as the key replacement does;
+                # setup_recovery takes this lock too, so neither can pass the other.
+                User.objects.select_for_update().get(pk=request.user.pk)
                 if ftype == RecoveryWrappedDEK.FactorType.SOCIAL_MESH:
                     # Guardians' shares rebuild the seed that opens the active
                     # factor, so replacing it alone would leave them opening
                     # nothing: setup_recovery writes the two together. dek_id
-                    # is no bar here, as a signed-in session can read it. Same
-                    # lock as setup_recovery, so neither can pass the other. A
+                    # is no bar here, as a signed-in session can read it. A
                     # replaceable setup still counts: a key added here, under a
                     # different seed, would look healthy and no share would open it.
-                    User.objects.select_for_update().get(pk=request.user.pk)
                     setup = PasskeyRecoverySetup.objects.filter(user=request.user).first()
                     if setup is not None and (
                             not setup.is_replaceable()

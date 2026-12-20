@@ -14,7 +14,7 @@ import LoadingIndicator from './Components/common/LoadingIndicator';
 import ErrorBoundary from './Components/common/ErrorBoundary';
 import ApiService from './services/api';
 import { clearStoredUser } from './utils/userStorage';
-import { setSessionToken } from './utils/authStorage';
+import { clearStoredTokens, setSessionToken } from './utils/authStorage';
 import toast, { Toaster } from 'react-hot-toast';
 import oauthService from './services/oauthService';
 import SessionMonitor from './Components/security/SessionMonitor';
@@ -1922,15 +1922,20 @@ function App() {
     }
   }, [authLogout, navigate]);
 
-  // Replacing the vault key ends every session on the server, so this tab signs
-  // out too and reloads, which drops every key and decrypted item it holds. The
-  // sign-out's own requests are refused by then, and a refused request also
-  // reloads the page, so the message has to survive a reload.
-  const handleVaultKeyReplaced = useCallback(async () => {
+  // Replacing the vault key ends every session on the server, so this tab
+  // clears its own credentials and reloads, which drops every key and decrypted
+  // item it holds. It does not call handleLogout: the server would refuse those
+  // requests, and waiting for them would keep the old keys in memory. The message
+  // has to survive the reload.
+  const handleVaultKeyReplaced = useCallback(() => {
     sessionStorage.setItem(VAULT_KEY_REPLACED_FLAG, '1');
-    await handleLogout();
+    sessionVaultCrypto.clearSessionKey();
+    sessionVaultCryptoV3.clearSessionKey();
+    ApiService.clearDeviceFingerprint();
+    clearStoredTokens();
+    clearStoredUser();
     window.location.assign('/');
-  }, [handleLogout]);
+  }, []);
 
   useEffect(() => {
     if (!sessionStorage.getItem(VAULT_KEY_REPLACED_FLAG)) return;
