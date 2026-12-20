@@ -13,6 +13,10 @@ ARG LIBOQS_COMMIT=5a1a854b0dc9f2141bdc771c555ee60c37950183
 ARG LIBOQSPY_REF=0.16.0.1
 ARG LIBOQSPY_COMMIT=62385cd99ababa2a4875257232c68dccda256e3b
 
+# uv installs the Python requirements (see the deps-builder stage). Pinned by
+# digest: this binary decides what goes into the image.
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+
 # -----------------------------------------------------------------------------
 # Stage 1: Crypto Builder - Compile liboqs and Python crypto libraries
 # -----------------------------------------------------------------------------
@@ -168,10 +172,11 @@ FROM python:3.12-slim-bookworm AS deps-builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_DEFAULT_TIMEOUT=120 \
-    PIP_RESOLVER_BACKTRACK_LIMIT=200000
+    VIRTUAL_ENV=/opt/venv \
+    UV_NO_CACHE=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_HTTP_TIMEOUT=120 \
+    UV_HTTP_RETRIES=5
 
 # Install build dependencies for Python packages. `apt-get -y upgrade`
 # patches curl / util-linux in the builder layer (Trivy #1393, #1396,
@@ -207,6 +212,8 @@ RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-reco
     tar \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=uv /uv /usr/local/bin/uv
+
 # Create and activate virtual environment
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
@@ -222,32 +229,32 @@ ENV PATH="/opt/venv/bin:$PATH"
 # * Layer 3 (servers) is small and ensures gunicorn/daphne/uvicorn are
 #   present even if the ml layer was skipped.
 #
-# General pip flags:
-# * pip is pinned to a version known to handle large dependency graphs
-#   without "resolution-too-deep" errors against unbounded specifiers.
-# * `--prefer-binary` forces pip to pick a wheel whenever one exists
-#   (avoids multi-hour source builds under qemu for scipy, torch, etc.).
-# * `--retries` cushions transient PyPI timeouts.
+# uv, not pip, installs them: the same wheels from the same indexes, resolved
+# and downloaded much faster. Only here: the liboqs-python wrapper above and
+# the production stage still use pip, and liboqs itself is built with cmake.
 WORKDIR /app
 COPY password_manager/requirements-core.txt .
 COPY password_manager/requirements-ml.txt .
 
 # setuptools is upper-bounded at <82 because neurokit2 0.2.13 and
-# torch 2.12.0+cpu both declare ``setuptools<82``. Letting pip upgrade
-# past that ceiling produces a noisy "dependency conflict" line in the
-# CI log (it does not currently break the build, but a future pip
-# version may promote it to a hard failure).
-RUN pip install --upgrade "pip>=25.0" "setuptools>=78.1.1,<82" "wheel>=0.46.2" && \
-    pip install --prefer-binary --retries 5 -r requirements-core.txt
+# torch 2.12.0+cpu both declare ``setuptools<82``.
+RUN uv pip install --upgrade "pip>=25.0" "setuptools>=78.1.1,<82" "wheel>=0.46.2" && \
+    uv pip install -r requirements-core.txt
 
 # Mandatory: the backend cannot start without this layer. auth_module/urls.py
 # imports mfa_views, which imports numpy at module level, and numpy (like
 # OpenCV/Pillow/SciPy) comes only from requirements-ml.txt. A core-only image
 # fails URLconf loading on every request, so a failed ML install must fail
 # the build instead of shipping that image (it used to be `|| echo` warned).
-RUN pip install --prefer-binary --retries 5 -r requirements-ml.txt
+#
+# requirements-ml.txt adds the PyTorch CPU index, which also mirrors some
+# ordinary packages (requests, numpy) at old versions. By default uv takes a
+# package only from the first index that has it, so it finds no usable version
+# of those. unsafe-best-match compares versions across both indexes, as pip
+# always does; both are fixed in this repository.
+RUN uv pip install --index-strategy unsafe-best-match -r requirements-ml.txt
 
-RUN pip install --prefer-binary --retries 5 \
+RUN uv pip install \
     gunicorn daphne "uvicorn[standard]" redis django-redis
 
 # Copy the liboqs-python package AND its .dist-info from crypto-builder into

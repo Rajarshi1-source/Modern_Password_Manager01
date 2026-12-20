@@ -164,8 +164,8 @@ jobs:
           # instead of accumulating downloads. Combined with the
           # ``Free disk space on runner`` step above, this comfortably
           # fits the full ML dep tree in the runner's disk budget.
-          python -m pip install --no-cache-dir --upgrade pip
-          pip install --no-cache-dir -r requirements.txt
+          python -m pip install --no-cache-dir --upgrade pip "uv==0.13.15"
+          uv pip install --system --no-cache -r requirements.txt
           # safety is NOT pinned here: requirements.txt above already installs
           # it (safety>=3.8.1, locked at 3.8.1) alongside packaging==25.0.
           # Re-installing safety==2.3.5 on top forces packaging<22, so pip
