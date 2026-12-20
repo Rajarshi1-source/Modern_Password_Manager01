@@ -521,7 +521,8 @@ const VaultDashboard = ({
     // Never open the editor on a decryption-failure placeholder or a payload
     // without usable data — re-encrypting it on submit would corrupt the item.
     if (!toEdit || toEdit._decryptionFailed || !toEdit.data ||
-        typeof toEdit.data !== 'object' || toEdit.data.error) {
+        typeof toEdit.data !== 'object' || toEdit.data.error ||
+        toEdit.data._staleDek || toEdit.data._legacyPlaintext) {
       toast.error('This item can’t be opened for editing.');
       return;
     }

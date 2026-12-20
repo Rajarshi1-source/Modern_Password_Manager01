@@ -170,6 +170,13 @@ class RecoveryFactorListCreateView(APIView):
                             },
                             status=409,
                         )
+                # Again, under the lock the key replacement takes: one that
+                # committed since the check above revoked every factor, and this
+                # one would be active for a key that is gone.
+                current = VaultWrappedDEK.objects.select_for_update().filter(
+                    user=request.user).first()
+                if current is None or str(current.dek_id) != str(request.data.get('dek_id')):
+                    return Response({'error': 'dek_id mismatch'}, status=409)
                 if ftype != RecoveryWrappedDEK.FactorType.RECOVERY_KEY:
                     revoke_qs = (
                         RecoveryWrappedDEK.objects

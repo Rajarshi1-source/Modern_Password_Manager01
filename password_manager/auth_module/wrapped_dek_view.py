@@ -324,10 +324,8 @@ class VaultStaleItemsView(APIView):
         items = request.data.get('items')
         if not isinstance(items, list) or len(items) > STALE_ITEMS_PAGE:
             return Response({'error': 'invalid items'}, status=400)
-        row = VaultWrappedDEK.objects.filter(user=request.user).first()
-        if row is None:
-            return Response({'error': 'vault key not found'}, status=404)
         parsed = []
+        dek_ids = set()
         for item in items:
             if not isinstance(item, dict):
                 return Response({'error': 'invalid items'}, status=400)
@@ -337,12 +335,19 @@ class VaultStaleItemsView(APIView):
             except ValueError:
                 return Response({'error': 'invalid items'}, status=400)
             envelope = _item_envelope(item.get('encrypted_data'))
-            # Only forward: a stale device must not move a row back under an old key.
-            if updated_at is None or envelope is None or envelope.get('dek_id') != str(row.dek_id):
+            if updated_at is None or envelope is None:
                 return Response({'error': 'invalid items'}, status=400)
+            dek_ids.add(str(envelope.get('dek_id')))
             parsed.append((item_id, updated_at, item['encrypted_data']))
         rewritten = 0
         with transaction.atomic():
+            # Locked, so the key cannot be replaced between this check and the writes.
+            row = VaultWrappedDEK.objects.select_for_update().filter(user=request.user).first()
+            if row is None:
+                return Response({'error': 'vault key not found'}, status=404)
+            # Only forward: a stale device must not move a row back under an old key.
+            if dek_ids - {str(row.dek_id)}:
+                return Response({'error': 'invalid items'}, status=400)
             for item_id, updated_at, encrypted_data in parsed:
                 rewritten += EncryptedVaultItem.objects.filter(
                     id=item_id, user=request.user, updated_at=updated_at,

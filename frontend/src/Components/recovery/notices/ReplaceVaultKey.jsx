@@ -7,7 +7,7 @@ import { replaceVaultKey } from '../../../services/vaultEnvelope';
  * the recovery may hold stops opening the vault. Done in the browser: the server
  * receives the new key only wrapped under the master password.
  */
-export default function ReplaceVaultKey({ username }) {
+export default function ReplaceVaultKey({ username, onBusyChange }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -16,6 +16,7 @@ export default function ReplaceVaultKey({ username }) {
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
+    onBusyChange?.(true);
     setError('');
     try {
       await replaceVaultKey(password, username);
@@ -27,6 +28,7 @@ export default function ReplaceVaultKey({ username }) {
     } finally {
       setPassword('');
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
