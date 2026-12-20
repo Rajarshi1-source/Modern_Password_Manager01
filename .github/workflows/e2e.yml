@@ -97,7 +97,8 @@ permissions:
 jobs:
   e2e:
     name: Playwright E2E
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59 has no browsers for ubuntu-26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     # 2026-10-05: raised 60 -> 90. Measured from the run logs, not guessed:
     # setup is ~13-16 min and the Playwright step ~45 min, because ~30-39 of
     # the failures each burn the full 60s per-test timeout (workers: 1) before
