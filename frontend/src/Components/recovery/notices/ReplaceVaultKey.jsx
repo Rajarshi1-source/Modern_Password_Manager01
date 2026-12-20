@@ -5,12 +5,12 @@ import { replaceVaultKey } from '../../../services/vaultEnvelope';
 /**
  * Replaces the vault key after a recovery compromise, so what whoever completed
  * the recovery may hold stops opening the vault. Done in the browser: the server
- * receives the new key only wrapped under the master password.
+ * receives the new key only wrapped under the master password. `onReplaced`
+ * signs this tab out: the server has already ended every session.
  */
-export default function ReplaceVaultKey({ username, onBusyChange }) {
+export default function ReplaceVaultKey({ username, onBusyChange, onReplaced }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
   const [error, setError] = useState('');
 
   async function submit(event) {
@@ -20,7 +20,7 @@ export default function ReplaceVaultKey({ username, onBusyChange }) {
     setError('');
     try {
       await replaceVaultKey(password, username);
-      setDone(true);
+      await onReplaced?.();
     } catch (err) {
       // A failure in the browser carries its own message; a server one is in the response.
       const data = err?.response ? ApiService.handleError(err) || {} : {};
@@ -30,18 +30,6 @@ export default function ReplaceVaultKey({ username, onBusyChange }) {
       setBusy(false);
       onBusyChange?.(false);
     }
-  }
-
-  if (done) {
-    return (
-      <div data-testid="replace-vault-key-done">
-        <p>
-          Your vault key was replaced and every session has ended. Sign in again
-          with the same master password, then enroll new recovery factors.
-        </p>
-        <button type="button" onClick={() => window.location.assign('/')}>Sign in again</button>
-      </div>
-    );
   }
 
   return (

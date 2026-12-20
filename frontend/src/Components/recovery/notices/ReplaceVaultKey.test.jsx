@@ -28,20 +28,22 @@ describe('ReplaceVaultKey', () => {
     expect(replaceVaultKey).not.toHaveBeenCalled();
   });
 
-  it('replaces the key and tells the owner to sign in and enroll again', async () => {
+  it('replaces the key and signs this tab out', async () => {
     replaceVaultKey.mockResolvedValue({ dekId: 'new' });
-    render(<ReplaceVaultKey username="alice" />);
+    const onReplaced = vi.fn();
+    render(<ReplaceVaultKey username="alice" onReplaced={onReplaced} />);
     submit();
-    const done = await screen.findByTestId('replace-vault-key-done');
+    await waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
     expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice');
-    expect(done.textContent).toContain('enroll new recovery factors');
   });
 
   it('shows a wrong password and clears the field', async () => {
     replaceVaultKey.mockRejectedValue(new Error('Incorrect password or corrupted vault key.'));
-    render(<ReplaceVaultKey username="alice" />);
+    const onReplaced = vi.fn();
+    render(<ReplaceVaultKey username="alice" onReplaced={onReplaced} />);
     submit();
     expect((await screen.findByRole('alert')).textContent).toContain('Incorrect password');
+    expect(onReplaced).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Master password').value).toBe('');
   });
 

@@ -10,7 +10,7 @@ Author: Password Manager Team
 Date: October 2025
 """
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 import subprocess
 import json
@@ -67,25 +67,29 @@ class Command(BaseCommand):
                 ['pip-audit', '--format', 'json'],
                 capture_output=True,
                 text=True,
-                timeout=60
+                timeout=600
             )
             
-            if result.returncode == 0:
+            # pip-audit exits 1 when it finds vulnerabilities, and when it cannot
+            # run; only the first prints a report.
+            if result.returncode in (0, 1) and result.stdout.strip():
                 data = json.loads(result.stdout)
                 
-                for vuln in data.get('vulnerabilities', []):
-                    vulnerabilities.append({
-                        'package': vuln['name'],
-                        'current_version': vuln['version'],
-                        'vulnerability_id': vuln.get('id', 'Unknown'),
-                        'description': vuln.get('description', 'No description'),
-                        'fixed_versions': vuln.get('fixed_versions', []),
-                        'severity': self._determine_severity(vuln.get('description', ''))
-                    })
+                for dep in data['dependencies']:
+                    for vuln in dep.get('vulns', []):
+                        description = vuln.get('description') or 'No description'
+                        vulnerabilities.append({
+                            'package': dep['name'],
+                            'current_version': dep['version'],
+                            'vulnerability_id': vuln.get('id', 'Unknown'),
+                            'description': description,
+                            'fixed_versions': vuln.get('fix_versions', []),
+                            'severity': self._determine_severity(description)
+                        })
                 
                 self.stdout.write(self.style.SUCCESS(f'✅ Found {len(vulnerabilities)} vulnerabilities with pip-audit'))
             else:
-                self.stdout.write(self.style.WARNING('⚠ pip-audit not available, trying safety...'))
+                self.stdout.write(self.style.WARNING(f'⚠ pip-audit failed, trying safety... {result.stderr[-500:]}'))
                 vulnerabilities = self.check_with_safety()
         
         except FileNotFoundError:
@@ -125,12 +129,18 @@ class Command(BaseCommand):
                 
                 self.stdout.write(self.style.SUCCESS(f'✅ Found {len(vulnerabilities)} vulnerabilities with safety'))
         
-        except FileNotFoundError:
-            self.stdout.write(self.style.ERROR('❌ Neither pip-audit nor safety is installed'))
-            self.stdout.write(self.style.WARNING('Install with: pip install pip-audit safety'))
+            else:
+                raise CommandError(f'No scanner could run, so nothing was checked: {result.stderr[-500:]}')
+        
+        # An empty list would be reported as "No vulnerabilities found".
+        except FileNotFoundError as e:
+            raise CommandError('No scanner could run, so nothing was checked. Install pip-audit.') from e
+        
+        except CommandError:
+            raise
         
         except Exception as e:
-            self.stdout.write(self.style.ERROR(f'Error running safety: {e}'))
+            raise CommandError(f'No scanner could run, so nothing was checked: {e}') from e
         
         return vulnerabilities
     

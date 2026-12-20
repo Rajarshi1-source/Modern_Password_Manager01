@@ -1,0 +1,52 @@
+"""A vulnerability scan must never report "none found" when it found some, or did not run."""
+
+import json
+from io import StringIO
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+from django.core.management import CommandError, call_command
+from django.test import SimpleTestCase
+
+RUN = 'shared.management.commands.check_dependencies.subprocess.run'
+REPORT = {
+    'dependencies': [
+        {'name': 'safe-pkg', 'version': '1.0', 'vulns': []},
+        {'name': 'skipped-pkg', 'skip_reason': 'not on PyPI'},
+        {'name': 'bad-pkg', 'version': '1.0', 'vulns': [
+            {'id': 'CVE-1', 'fix_versions': ['1.1'], 'aliases': [], 'description': 'An XSS'},
+        ]},
+    ],
+    'fixes': [],
+}
+OUTDATED = [{'name': 'bad-pkg', 'version': '1.0', 'latest_version': '2.0'}]
+
+
+def fake_run(audit, safety=FileNotFoundError('safety')):
+    def run(cmd, **kwargs):
+        result = {'pip-audit': audit, 'safety': safety}.get(
+            cmd[0], CompletedProcess(cmd, 0, json.dumps(OUTDATED), ''))
+        if isinstance(result, Exception):
+            raise result
+        return result
+    return patch(RUN, side_effect=run)
+
+
+class CheckDependenciesTests(SimpleTestCase):
+    def test_reports_what_pip_audit_found(self):
+        out = StringIO()
+        with fake_run(CompletedProcess([], 1, json.dumps(REPORT), '')):
+            call_command('check_dependencies', stdout=out)
+        self.assertIn('CVE-1', out.getvalue())
+        self.assertNotIn('No vulnerabilities found', out.getvalue())
+
+    def test_clean_report(self):
+        out = StringIO()
+        with fake_run(CompletedProcess([], 0, json.dumps({'dependencies': []}), '')):
+            call_command('check_dependencies', stdout=out)
+        self.assertIn('No vulnerabilities found', out.getvalue())
+
+    def test_no_scanner_is_an_error_not_a_clean_result(self):
+        for audit in (CompletedProcess([], 1, '', 'network down'), FileNotFoundError('pip-audit')):
+            with self.subTest(audit=audit), fake_run(audit), self.assertRaises(CommandError):
+                call_command('check_dependencies', stdout=StringIO())

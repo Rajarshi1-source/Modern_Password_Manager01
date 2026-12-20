@@ -9,7 +9,7 @@ import ReplaceVaultKey from './ReplaceVaultKey';
  * warning stays, here and in VaultExposureBanner, until the owner says the
  * stored passwords are changed. The owner replaces the vault key from here too.
  */
-export default function RecoveryNotices() {
+export default function RecoveryNotices({ onVaultKeyReplaced }) {
   const [notices, setNotices] = useState(null);
   const [exposedSince, setExposedSince] = useState(null);
   const [keyReplacedAt, setKeyReplacedAt] = useState(null);
@@ -72,7 +72,11 @@ export default function RecoveryNotices() {
               Your vault key was replaced on {new Date(keyReplacedAt).toLocaleString()}.
             </p>
           ) : (
-            <ReplaceVaultKey username={username} onBusyChange={setReplacing} />
+            <ReplaceVaultKey
+              username={username}
+              onBusyChange={setReplacing}
+              onReplaced={onVaultKeyReplaced}
+            />
           )}
           <ol>
             <li>Change every password stored in your vault, on the sites they belong to.</li>
