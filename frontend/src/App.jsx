@@ -84,6 +84,8 @@ const RecoveryDashboard = lazy(() => import('./Components/admin/RecoveryDashboar
 const VaultDashboard = lazy(() => import('./Components/dashboard/VaultDashboard'));
 const BehavioralRecoveryStatus = lazy(() => import('./Components/dashboard/BehavioralRecoveryStatus'));
 
+const VAULT_KEY_REPLACED_FLAG = 'vaultKeyReplaced';
+
 // Route wrapper: feeds the styled VaultDashboard with live vault items and
 // the VaultContext mutations (PR B — read-write). Favorite toggles are
 // metadata-only (never re-encrypt); edit re-encrypts via updateItem and so
@@ -1920,6 +1922,28 @@ function App() {
     }
   }, [authLogout, navigate]);
 
+  // Replacing the vault key ends every session on the server, so this tab signs
+  // out too and reloads, which drops every key and decrypted item it holds. The
+  // sign-out's own requests are refused by then, and a refused request also
+  // reloads the page, so the message has to survive a reload.
+  const handleVaultKeyReplaced = useCallback(async () => {
+    sessionStorage.setItem(VAULT_KEY_REPLACED_FLAG, '1');
+    await handleLogout();
+    window.location.assign('/');
+  }, [handleLogout]);
+
+  useEffect(() => {
+    if (!sessionStorage.getItem(VAULT_KEY_REPLACED_FLAG)) return;
+    sessionStorage.removeItem(VAULT_KEY_REPLACED_FLAG);
+    toast.success(
+      <span data-testid="replace-vault-key-done">
+        Your vault key was replaced and every session has ended. Sign in again
+        with the same master password, then enroll new recovery factors.
+      </span>,
+      { id: 'vault-key-replaced', duration: 30000 },
+    );
+  }, []);
+
   // Raises the persistent, user-facing signal for the v3 wrapped-DEK desync
   // `handleLogin` detects (see its `DEK_UNWRAP_FAILURE_MESSAGE` branch).
   // Declared here, AFTER `handleLogout`, purely so its CTA can close over
@@ -2328,7 +2352,7 @@ function App() {
                 <Route path="/recovery/guardian-approve" element={<GuardianApprove />} />
                 <Route path="/recovery/time-lock/cancel" element={<TimeLockCancel />} />
                 <Route path="/security/recovery-notices" element={
-                  !isAuthenticated ? <Navigate to="/" /> : <RecoveryNotices />
+                  !isAuthenticated ? <Navigate to="/" /> : <RecoveryNotices onVaultKeyReplaced={handleVaultKeyReplaced} />
                 } />
                 <Route path="/recovery/key/enroll-v2" element={
                   !isAuthenticated ? <Navigate to="/" /> : <RecoveryKeyEnrollV2 />

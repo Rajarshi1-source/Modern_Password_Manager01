@@ -145,6 +145,9 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   expect(replaceBodies).toHaveLength(0);
   expect(serverState(email).dek_id).toBe(before.dek_id);
 
+  const oldToken = await session.evaluate(() => localStorage.getItem('accessToken'));
+  expect(oldToken).toBeTruthy();
+
   // Retried like enrolling: the login's own unlock can still be running.
   await expect(async () => {
     await session.getByLabel('Master password').fill(password);
@@ -166,10 +169,17 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   expect(envelopeKey(replaced.rows[rowId])).toBe(before.dek_id);
 
   // Every session ended, this one included.
-  const status = await session.evaluate(async () => (await fetch('/api/auth/recovery-notices/', {
-    headers: { Authorization: `Bearer ${localStorage.getItem('accessToken')}` },
-  })).status);
+  const status = await session.evaluate(async (token) => (await fetch('/api/auth/recovery-notices/', {
+    headers: { Authorization: `Bearer ${token}` },
+  })).status, oldToken);
   expect(status).toBe(401);
+
+  // ...and this tab signed itself out, without waiting for a refused request.
+  await expect(session.getByTestId('recovery-notices')).toHaveCount(0);
+  await expect(session.locator('input[type="password"]').first()).toBeVisible();
+  expect(await session.evaluate(() => [
+    localStorage.getItem('accessToken'), localStorage.getItem('refreshToken'),
+  ])).toEqual([null, null]);
 
   // The same master password opens the vault: the item reads through the old
   // key, and this sign-in moves it to the new one.
