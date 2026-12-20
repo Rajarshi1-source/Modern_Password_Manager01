@@ -166,11 +166,10 @@ jobs:
           # fits the full ML dep tree in the runner's disk budget.
           python -m pip install --no-cache-dir --upgrade pip
           pip install --no-cache-dir -r requirements.txt
-          # safety is NOT pinned here: requirements.txt above already installs
-          # it (safety>=3.8.1, locked at 3.8.1) alongside packaging==25.0.
-          # Re-installing safety==2.3.5 on top forces packaging<22, so pip
-          # downgrades packaging inside the very environment the tests then run
-          # in. The `safety check` step below works on 3.x.
+          # safety runs in its own environment: it caps filelock <4, and the
+          # fixed filelock is 4.3.0+. Installed here it would downgrade it in
+          # the environment the tests run in.
+          pipx install "safety==2.3.5"
           pip install --no-cache-dir pytest pytest-django pytest-cov flake8 black isort bandit
           # Show what we actually used vs what's left.
           df -h /

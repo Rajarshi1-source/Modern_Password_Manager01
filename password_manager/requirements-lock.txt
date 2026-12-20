@@ -65,7 +65,7 @@ diffprivlib==0.6.6
 dill==0.4.1
 distro==1.9.0
 dj-rest-auth==7.0.1
-Django==5.2.18
+Django==5.2.20
 django-allauth==65.14.1
 django-appconf==1.1.0
 django-celery-beat==2.9.0
@@ -85,7 +85,7 @@ django_celery_results==2.6.0
 djangorestframework==3.18.3
 djangorestframework_simplejwt==5.5.1
 dlib==20.0.0
-dnspython==2.9.0  # CVE-2026-114605
+dnspython==2.9.2  # CVE-2026-114605, CVE-2026-128089
 docstring_parser==0.17.0
 dparse==0.6.4
 drf-yasg==1.21.15
@@ -104,7 +104,7 @@ factory_boy==3.3.3
 Faker==39.0.0
 Farama-Notifications==0.0.4
 fido2==2.2.1
-filelock==3.21.2
+filelock==4.7.0
 firebase-admin==5.3.0
 flatbuffers==25.12.19
 flower==2.0.1
@@ -195,7 +195,7 @@ networkx==3.5
 neurokit2==0.2.12
 nltk==3.10.4
 numpy==2.3.5
-oauthlib==4.0.0
+oauthlib==4.0.1
 opencv-contrib-python==4.13.0.92
 opencv-python==4.13.0.92
 opencv-python-headless==4.13.0.92
@@ -285,8 +285,6 @@ ruamel.yaml.clib==0.2.15
 rustworkx==0.17.1
 s3transfer==0.16.1
 safetensors==0.8.0
-safety==3.8.1
-safety-schemas==0.0.16
 scikit-learn==1.7.2
 scipy==1.16.3
 Scrapy==2.19.0
