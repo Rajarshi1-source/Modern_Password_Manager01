@@ -387,6 +387,7 @@ const ExportVault = ({ onClose }) => {
   const [status, setStatus] = useState('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [exportedCount, setExportedCount] = useState(0);
+  const [skippedCount, setSkippedCount] = useState(0);
 
   const handleExport = async () => {
     setIsExporting(true);
@@ -452,6 +453,7 @@ const ExportVault = ({ onClose }) => {
       a.click();
       URL.revokeObjectURL(url);
 
+      setSkippedCount(items.length - allDecryptedItems.length);
       setStatus('success');
     } catch (error) {
       console.error('Export failed:', error);
@@ -573,12 +575,18 @@ const ExportVault = ({ onClose }) => {
               <FaCheckCircle />
             </SuccessIcon>
             <SuccessText>
-              <strong>Export Complete!</strong>
-              <div>Your vault has been exported successfully. Check your downloads folder.</div>
+              <strong>{skippedCount ? 'Export incomplete' : 'Export Complete!'}</strong>
+              <div>
+                {skippedCount
+                  ? `${skippedCount} of ${items.length} items could not be decrypted and are not in the file.`
+                  : 'Your vault has been exported successfully. Check your downloads folder.'}
+              </div>
             </SuccessText>
-            <span className="sr-only" data-testid="export-status">
-              Vault export successful and data integrity verified
-            </span>
+            {skippedCount ? null : (
+              <span className="sr-only" data-testid="export-status">
+                Vault export successful and data integrity verified
+              </span>
+            )}
           </SuccessMessage>
         )}
 

@@ -82,6 +82,19 @@ describe('RecoveryNotices', () => {
     expect(screen.getByTestId('vault-exposure-warning').textContent).toContain('can no longer be replaced');
   });
 
+  it('cannot close the warning while the key is being replaced', async () => {
+    list({ vault_key_replaced_at: null });
+    let fail;
+    replaceVaultKey.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    render(<RecoveryNotices />);
+    await screen.findByTestId('replace-vault-key');
+    const confirm = screen.getByTestId('vault-exposure-acknowledge');
+    submit();
+    await waitFor(() => expect(confirm.disabled).toBe(true));
+    fail(new Error('Incorrect password or corrupted vault key.'));
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+  });
+
   it('says it is done once replaced for this exposure', async () => {
     list({ vault_key_replaced_at: '2026-11-02T10:00:00Z' });
     render(<RecoveryNotices />);

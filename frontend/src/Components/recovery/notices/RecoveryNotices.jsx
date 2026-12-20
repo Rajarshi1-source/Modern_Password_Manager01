@@ -14,6 +14,7 @@ export default function RecoveryNotices() {
   const [exposedSince, setExposedSince] = useState(null);
   const [keyReplacedAt, setKeyReplacedAt] = useState(null);
   const [username, setUsername] = useState('');
+  const [replacing, setReplacing] = useState(false);
   const [error, setError] = useState('');
 
   function load() {
@@ -71,7 +72,7 @@ export default function RecoveryNotices() {
               Your vault key was replaced on {new Date(keyReplacedAt).toLocaleString()}.
             </p>
           ) : (
-            <ReplaceVaultKey username={username} />
+            <ReplaceVaultKey username={username} onBusyChange={setReplacing} />
           )}
           <ol>
             <li>Change every password stored in your vault, on the sites they belong to.</li>
@@ -81,7 +82,8 @@ export default function RecoveryNotices() {
           {keyReplacedAt && new Date(keyReplacedAt) >= new Date(exposedSince) ? null : (
             <p>Confirming this ends the warning, and the vault key can no longer be replaced from here.</p>
           )}
-          <button type="button" onClick={acknowledge} data-testid="vault-exposure-acknowledge">
+          {/* Closing the warning while the key is being replaced makes the server refuse it. */}
+          <button type="button" onClick={acknowledge} disabled={replacing} data-testid="vault-exposure-acknowledge">
             I have done this
           </button>
         </div>

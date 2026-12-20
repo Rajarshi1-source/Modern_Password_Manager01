@@ -74,9 +74,11 @@ describe('replaceVaultKey', () => {
   });
 
   it('wraps a different key from the one it replaces', async () => {
-    const oldBlob = server.blob;
+    const sealed = JSON.parse(await v3.encryptItem({ secret: 'old row' }));
     await replace(SECOND_ID);
-    expect(server.blob.wrapped).not.toBe(oldBlob.wrapped);
+    await signIn();
+    // Labelled as the new key's, so it is the new key that fails to open it.
+    await expect(v3.decryptItem(JSON.stringify({ ...sealed, dek_id: SECOND_ID }))).rejects.toThrow();
   });
 
   it('leaves the session locked, since the server ended it', async () => {

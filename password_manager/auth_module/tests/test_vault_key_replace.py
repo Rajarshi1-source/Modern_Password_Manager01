@@ -5,6 +5,7 @@ browser side is in sessionVaultCryptoV3.replaceKey.test.js."""
 import base64
 import json
 import uuid
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
@@ -89,6 +90,22 @@ class TestReplaceKey:
         assert factor.status == RecoveryWrappedDEK.Status.REVOKED
         assert half.is_active is False
         assert LoginVerifierState.objects.get(user=user).sessions_revoked_at is not None
+
+    def test_enrollment_that_a_replacement_overtakes_is_refused(self, client, user, wrapped):
+        # The replacement commits between enrollment's first check and its write.
+        old_id = wrapped.dek_id
+
+        def replaced_meanwhile(blob):
+            VaultWrappedDEK.objects.filter(user=user).update(dek_id=uuid.uuid4())
+            return True
+
+        with patch('auth_module.recovery_factor_view._valid_envelope', replaced_meanwhile):
+            r = client.post('/api/auth/vault/recovery-factors/', {
+                'dek_id': str(old_id), 'factor_type': 'recovery_key',
+                'blob': OLD_BLOB, 'auth_hash': 'a' * 64,
+            }, format='json')
+        assert r.status_code == 409
+        assert not RecoveryWrappedDEK.objects.filter(user=user).exists()
 
     def test_a_later_read_returns_the_chain(self, client, wrapped, exposed):
         old_id = wrapped.dek_id
@@ -204,6 +221,21 @@ class TestStaleItems:
         r = client.post(STALE_URL, {'items': [{**listed, 'encrypted_data': envelope(uuid.uuid4())}]},
                         format='json')
         assert r.status_code == 400
+
+    def test_refuses_rows_sealed_under_a_key_replaced_meanwhile(self, client, user, wrapped):
+        row = self.item(user, envelope(uuid.uuid4()))
+        listed = client.get(STALE_URL).json()['items'][0]
+        sealed = envelope(wrapped.dek_id)
+
+        def replaced_meanwhile(encrypted_data):
+            VaultWrappedDEK.objects.filter(user=user).update(dek_id=uuid.uuid4())
+            return json.loads(encrypted_data)
+
+        with patch('auth_module.wrapped_dek_view._item_envelope', replaced_meanwhile):
+            r = client.post(STALE_URL, {'items': [{**listed, 'encrypted_data': sealed}]}, format='json')
+        assert r.status_code == 400
+        row.refresh_from_db()
+        assert row.encrypted_data != sealed
 
     def test_cannot_write_another_users_row(self, client, wrapped, db):
         other = User.objects.create_user(username='bob', password='x')
