@@ -371,10 +371,9 @@ def _settle_time_locked_rows(user, since, restored):
 def leaves_no_recovery_factor(user):
     """True if the unlock would leave no way back into the vault but the master
     password: the server cannot open it, so only an active factor can. That is
-    so if ``factors_to_revoke`` are the last ones, or if a key replacement in the
-    lock's window removed them all. Read from the key's row, not its notice,
-    which is written after the replacement commits."""
-    from .models import RecoveryNotice
+    so if ``factors_to_revoke`` are the last ones, or if a key replacement removed
+    them all. Read from the key's row, not from any notice: a notice may be
+    written well after the replacement it reports, or never."""
     from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
 
     revoke = factors_to_revoke(user)
@@ -383,18 +382,10 @@ def leaves_no_recovery_factor(user):
     ).exclude(pk__in=revoke.values('pk'))
     if others.exists() or factors_to_restore(user):
         return False
-    # The lock's whole window, not the period's first notice: that notice may
-    # have been written well after the replacement it reports. A replacement
-    # notice in the window counts however late it was written.
-    locked = RecoveryNotice.objects.filter(user=user, locked_account=True).order_by(
-        'created_at').values_list('created_at', flat=True).first()
-    if locked is None:
-        return revoke.exists()
-    start = locked - CANCEL_WINDOW
+    # Whenever it was: with no active factor left, the master password is
+    # the only way in, however long ago the replacement removed the rest.
     return (revoke.exists()
-            or VaultWrappedDEK.objects.filter(user=user, key_replaced_at__gte=start).exists()
-            or RecoveryNotice.objects.filter(
-                user=user, event='vault_key_replaced', created_at__gte=start).exists())
+            or VaultWrappedDEK.objects.filter(user=user, key_replaced_at__isnull=False).exists())
 
 
 def unlock_locked_account(user, operator, reason):
@@ -491,21 +482,33 @@ def unacknowledged_exposure(user):
 
 
 @transaction.atomic
-def acknowledge_exposure(user, seen=None):
-    """Acknowledge the open exposure. ``seen`` is the ``vault_exposed_since``
-    the owner was shown; if a newer support unlock has replaced it, nothing
-    is acknowledged and False is returned, so an acknowledgement meant for
-    one unlock never covers the next. Runs under the account lock the unlock
-    takes, so neither can pass the other between the read and the write."""
+def acknowledge_exposure(user, seen=None, check=None):
+    """Acknowledge the open exposure; returns 'done', 'stale' or 'refused'.
+
+    ``seen`` is the ``vault_exposed_since`` the owner was shown; if a newer
+    support unlock has replaced it, nothing is acknowledged ('stale'), so an
+    acknowledgement meant for one unlock never covers the next. While the key
+    has not been replaced since the unlock, acknowledging also ends the chance
+    to replace it, so ``check(user)`` (the master-password proof the
+    replacement itself needs) must pass, or nothing changes ('refused').
+    Runs under the account lock the unlock takes, so neither can pass the
+    other between the read and the write."""
+    from django.contrib.auth import get_user_model
+
     from .login_verifier import lock_sessions
     from .models import RecoveryNotice
+    from .recovery_models_v2 import VaultWrappedDEK
 
     lock_sessions(user.pk)
     unlocked_at = unacknowledged_exposure(user)
     if unlocked_at is None:
-        return True
+        return 'done'
     if seen is not None and seen != unlocked_at:
-        return False
+        return 'stale'
+    if check is not None and not VaultWrappedDEK.objects.filter(
+            user=user, key_replaced_at__gte=unlocked_at).exists():
+        if not check(get_user_model().objects.get(pk=user.pk)):
+            return 'refused'
     now = timezone.now()
     if not RecoveryNotice.objects.filter(
             user=user, event='account_unlocked', created_at__gte=unlocked_at,
@@ -517,7 +520,7 @@ def acknowledge_exposure(user, seen=None):
             cancel_token_hash=_token_hash(secrets.token_urlsafe(32)),
             exposure_acknowledged_at=now,
         )
-    return True
+    return 'done'
 
 
 def _lock_account(user):

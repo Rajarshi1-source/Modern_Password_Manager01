@@ -827,7 +827,13 @@ class UnlockLockedAccountTests(TestCase):
         client.force_authenticate(self.user)
         listed = client.get('/api/auth/recovery-notices/').json()
         self.assertIsNotNone(listed['vault_exposed_since'])
-        r = client.post('/api/auth/recovery-notices/acknowledge-exposure/')
+        # Until the key is replaced, closing it takes the master password: the
+        # one the owner sets on getting back in (the unlock leaves none usable).
+        self.user.set_password(VERIFIER)
+        self.user.save(update_fields=['password'])
+        ack = '/api/auth/recovery-notices/acknowledge-exposure/'
+        self.assertEqual(client.post(ack).status_code, 403)
+        r = client.post(ack, {'login_verifier': VERIFIER}, format='json')
         self.assertEqual(r.status_code, 200)
         self.assertIsNone(client.get('/api/auth/recovery-notices/').json()['vault_exposed_since'])
         self.assertEqual(APIClient().post('/api/auth/recovery-notices/acknowledge-exposure/').status_code, 401)
@@ -919,6 +925,20 @@ class UnlockLockedAccountTests(TestCase):
         VaultWrappedDEK.objects.filter(user=self.user).update(
             key_replaced_at=timezone.now() - timedelta(hours=96))
         link = create_notice(self.user, 'vault_key_replaced').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        with self.assertRaises(CommandError):
+            self._unlock()
+
+    def test_a_replacement_long_before_the_lock_still_needs_a_decision(self):
+        # Its notice never written, and the lock came days later from another
+        # event: with no factor left, the master password is still the only way in.
+        from datetime import timedelta
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        VaultWrappedDEK.objects.filter(user=self.user).update(
+            key_replaced_at=timezone.now() - timedelta(hours=200))
+        link = create_notice(self.user, 'reset_completed').cancel_link
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
         with self.assertRaises(CommandError):
             self._unlock()

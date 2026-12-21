@@ -88,7 +88,7 @@ def _item_envelope(encrypted_data):
     Reads only the public fields; ``ct`` stays opaque."""
     try:
         parsed = json.loads(encrypted_data)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):  # RecursionError: deep nesting
         return None
     if (
         not isinstance(parsed, dict)

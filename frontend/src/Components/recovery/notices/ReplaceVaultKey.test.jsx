@@ -12,6 +12,7 @@ vi.mock('../../../services/api', () => ({
     handleError: vi.fn(),
   },
 }));
+vi.mock('../../../services/loginVerifier', () => ({ deriveLoginVerifier: vi.fn(async () => 'vf') }));
 vi.mock('../../../services/vaultEnvelope', () => ({ replaceVaultKey: vi.fn() }));
 
 function submit(password = 'pw') {
@@ -101,6 +102,7 @@ describe('RecoveryNotices', () => {
     render(<RecoveryNotices />);
     await screen.findByTestId('replace-vault-key');
     const confirm = screen.getByTestId('vault-exposure-acknowledge');
+    fireEvent.change(screen.getByTestId('vault-exposure-password'), { target: { value: 'pw' } });
     submit();
     await waitFor(() => expect(confirm.disabled).toBe(true));
     fail(new Error('Incorrect password or corrupted vault key.'));
@@ -115,14 +117,18 @@ describe('RecoveryNotices', () => {
     ApiService.handleError.mockReturnValue({});
     render(<RecoveryNotices />);
     await screen.findByTestId('replace-vault-key');
+    fireEvent.change(screen.getByTestId('vault-exposure-password'), { target: { value: 'pw' } });
     fireEvent.click(screen.getByTestId('vault-exposure-acknowledge'));
+    await waitFor(() => expect(screen.getByTestId('vault-exposure-acknowledge').disabled).toBe(true));
     submit();
     expect(replaceVaultKey).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Replace vault key' }).disabled).toBe(true);
     expect(screen.getByTestId('vault-exposure-acknowledge').disabled).toBe(true);
     fail(new Error('Request failed'));
-    await waitFor(() => expect(screen.getByTestId('vault-exposure-acknowledge').disabled).toBe(false));
-    expect(screen.getByRole('button', { name: 'Replace vault key' }).disabled).toBe(false);
+    // The password is cleared after each attempt, so the confirmation waits for it again.
+    await waitFor(() => expect(
+      screen.getByRole('button', { name: 'Replace vault key' }).disabled).toBe(false));
+    expect(screen.getByTestId('vault-exposure-password').value).toBe('');
   });
 
   it('says it is done once replaced for this exposure', async () => {

@@ -17,7 +17,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .recovery_models_v2 import VaultWrappedDEK
-from .recovery_throttling import RecoveryNoticeCancelThrottle
+from .login_verifier import is_login_verifier
+from .recovery_throttling import ExposureAcknowledgeThrottle, RecoveryNoticeCancelThrottle
 
 from .models import RecoveryNotice
 from django.utils.dateparse import parse_datetime
@@ -52,13 +53,28 @@ def list_recovery_notices(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([ExposureAcknowledgeThrottle])
 def acknowledge_vault_exposure(request):
+    """``{exposed_since, login_verifier}``. The verifier is needed while the
+    key has not been replaced since the unlock: acknowledging then also ends
+    the chance to replace it, which a stolen session alone must not decide."""
     seen = request.data.get('exposed_since')
     if seen is not None:
-        seen = parse_datetime(seen) if isinstance(seen, str) else None
+        try:
+            seen = parse_datetime(seen) if isinstance(seen, str) else None
+        except ValueError:  # well-formed but not a date, such as 30 February
+            seen = None
         if seen is None:
             return Response({'error': 'invalid exposed_since'}, status=400)
-    if not acknowledge_exposure(request.user, seen):
+    verifier = request.data.get('login_verifier')
+
+    def proves_password(user):
+        return user.is_active and is_login_verifier(verifier) and user.check_password(verifier)
+
+    result = acknowledge_exposure(request.user, seen, check=proves_password)
+    if result == 'refused':
+        return Response({'error': 'Incorrect master password.'}, status=status.HTTP_403_FORBIDDEN)
+    if result == 'stale':
         # A newer unlock replaced the one the owner was shown: show it instead.
         return Response({'error': 'Support unlocked your account again. Review the new warning.',
                          'vault_exposed_since': unacknowledged_exposure(request.user)},

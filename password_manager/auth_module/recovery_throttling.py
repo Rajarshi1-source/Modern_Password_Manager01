@@ -18,6 +18,16 @@ from shared.log_safe import log_safe
 logger = logging.getLogger(__name__)
 
 
+class ExposureAcknowledgeThrottle(SimpleRateThrottle):
+    """Per user, for closing the exposure warning: it can check the master
+    password, so it must not allow guessing it."""
+    scope = 'exposure_acknowledge'
+    rate = '10/hour'
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {'scope': self.scope, 'ident': request.user.pk}
+
+
 class VaultKeySweepThrottle(SimpleRateThrottle):
     """Per user, for re-encrypting rows after a vault key replacement. Its own
     budget: a large vault must not use up the vault operations the app needs."""

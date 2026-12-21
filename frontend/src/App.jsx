@@ -1928,7 +1928,8 @@ function App() {
   // requests, and waiting for them would keep the old keys in memory. The message
   // has to survive the reload.
   const handleVaultKeyReplaced = useCallback(() => {
-    sessionStorage.setItem(VAULT_KEY_REPLACED_FLAG, '1');
+    // Only the message after the reload: a full storage must not stop the sign-out.
+    try { sessionStorage.setItem(VAULT_KEY_REPLACED_FLAG, '1'); } catch { /* no message */ }
     sessionVaultCrypto.clearSessionKey();
     sessionVaultCryptoV3.clearSessionKey();
     ApiService.clearDeviceFingerprint();

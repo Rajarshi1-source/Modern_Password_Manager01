@@ -656,7 +656,8 @@ pip install pip-audit
 deactivate                       # if a virtual environment is active
 python -m pip install --user pipx  # externally managed Python (Debian/Ubuntu, Homebrew):
                                   # sudo apt install pipx   or   brew install pipx
-python -m pipx ensurepath        # puts pipx's apps on PATH; open a new shell after it
+python -m pipx ensurepath        # pipx from apt/brew: pipx ensurepath
+                                 # puts pipx's apps on PATH; open a new shell after it
 pipx install "safety==2.3.5"
 # Then reactivate the app's environment and check Safety is found from it:
 safety --version
