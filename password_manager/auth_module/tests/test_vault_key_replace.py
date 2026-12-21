@@ -210,6 +210,18 @@ class TestReplaceKey:
 
 
 @pytest.mark.django_db
+def test_a_key_written_by_the_previous_release_has_no_history(user):
+    # That release's model does not know the column, so the schema fills it.
+    from django.db import connection
+    now = timezone.now()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'INSERT INTO vault_wrapped_dek (user_id, blob, dek_id, created_at, updated_at) '
+            'VALUES (%s, %s, %s, %s, %s)',
+            [user.pk, json.dumps(OLD_BLOB), uuid.uuid4().hex, now, now])
+    assert VaultWrappedDEK.objects.get(user=user).retired_keys == []
+
+
 class TestStaleItems:
     def item(self, user, encrypted_data, **fields):
         return EncryptedVaultItem.objects.create(
@@ -246,6 +258,17 @@ class TestStaleItems:
         row.refresh_from_db()
         assert row.encrypted_data == new
         assert row.updated_at == before
+
+    def test_leaves_a_row_already_under_the_current_key(self, client, user, wrapped):
+        # That is an ordinary edit, for the vault API and its sync to see.
+        row = self.item(user, envelope(wrapped.dek_id))
+        r = client.post(STALE_URL, {'items': [{
+            'id': str(row.id), 'updated_at': row.updated_at.isoformat(),
+            'encrypted_data': envelope(wrapped.dek_id).replace('Y3Q=', 'bmV3'),
+        }]}, format='json')
+        assert r.json() == {'rewritten': 0}
+        row.refresh_from_db()
+        assert row.encrypted_data == envelope(wrapped.dek_id)
 
     def test_leaves_a_row_edited_since_it_was_read(self, client, user, wrapped):
         row = self.item(user, envelope(uuid.uuid4()))

@@ -57,6 +57,8 @@ const WRAPPED_DEK_URL = '/api/auth/vault/wrapped-dek/';
 const WRAPPED_DEK_RECOVER_ROTATE_URL = '/api/auth/vault/wrapped-dek/recover-rotate/';
 const RECOVERY_FACTORS_URL = '/api/auth/vault/recovery-factors/';
 const REPLACE_KEY_URL = '/api/auth/vault/wrapped-dek/replace-key/';
+// The server's part is one password check and a few writes.
+const REPLACE_KEY_TIMEOUT_MS = 60000;
 const RETIRED_KEY_VERSION = 'rdek-1';
 
 let sessionDEK = null; // CryptoKey, non-extractable
@@ -355,12 +357,22 @@ export async function replaceVaultKey(masterPassword, username) {
   }
 
   const loginVerifier = await deriveLoginVerifier(masterPassword, username);
-  const { data } = await axios.post(REPLACE_KEY_URL, {
-    dek_id: oldDekId,
-    blob,
-    retired_key: retiredKey,
-    login_verifier: loginVerifier,
-  });
+  let data;
+  try {
+    ({ data } = await axios.post(REPLACE_KEY_URL, {
+      dek_id: oldDekId,
+      blob,
+      retired_key: retiredKey,
+      login_verifier: loginVerifier,
+    }, { timeout: REPLACE_KEY_TIMEOUT_MS }));
+  } catch (err) {
+    if (err?.code !== 'ECONNABORTED' && err?.code !== 'ETIMEDOUT') throw err;
+    // The server may have replaced the key and ended this session: do not keep
+    // sealing items under a key that may be retired, and do not retry from here.
+    clearSessionKey();
+    throw new Error('No answer from the server in time. The vault key may already have been '
+      + 'replaced, so do not try again from here: sign out and sign in again to see which.');
+  }
   // This session has ended on the server, and holds a key that is now replaced.
   clearSessionKey();
   return { dekId: data.dek_id };

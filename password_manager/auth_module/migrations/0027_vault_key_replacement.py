@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='vaultwrappeddek',
             name='retired_keys',
-            field=models.JSONField(blank=True, default=list, help_text="Replaced DEKs, oldest first: [{v, dek_id, iv, wrapped}], each encrypted under the DEK that replaced it; server never inspects 'wrapped'."),
+            field=models.JSONField(blank=True, db_default=[], default=list, help_text="Replaced DEKs, oldest first: [{v, dek_id, iv, wrapped}], each encrypted under the DEK that replaced it; server never inspects 'wrapped'."),
         ),
         migrations.AddField(
             model_name='vaultwrappeddek',

@@ -286,9 +286,8 @@ class Command(BaseCommand):
                         row.vulnerability_details = None
                         fields += ['has_vulnerabilities', 'vulnerability_count',
                                    'vulnerability_details']
-                    if fields:
-                        row.last_checked = now
-                        row.save(update_fields=[*fields, 'last_checked'])
+                    row.last_checked = now
+                    row.save(update_fields=[*fields, 'last_checked'])
             if self.outdated_checked:
                 python.filter(update_available=True).exclude(
                     name__in=[pkg['package'] for pkg in outdated]).update(
@@ -327,11 +326,7 @@ class Command(BaseCommand):
         
         self.stdout.write(self.style.WARNING('\n⚠ AUTO-FIX MODE - Updating vulnerable packages...'))
         
-        for vuln in vulnerabilities:
-            if vuln['fixed_versions']:
-                package = vuln['package']
-                fixed_version = vuln['fixed_versions'][0]
-                
+        for package, fixed_version in self._fix_targets(vulnerabilities).items():
                 self.stdout.write(f"Updating {package} to {fixed_version}...")
                 
                 try:
@@ -352,6 +347,33 @@ class Command(BaseCommand):
         
         self.stdout.write(self.style.WARNING('\n⚠ Please test your application after updates!'))
     
+    def _fix_targets(self, vulnerabilities):
+        """One version per package to install: the highest fix any finding
+        lists above the installed version. Never one below it: a fix list can
+        start on an older release line, and pinning that would downgrade."""
+        targets = {}
+        for vuln in vulnerabilities:
+            package = vuln['package']
+            try:
+                current = pkg_version.Version(vuln['current_version'])
+            except pkg_version.InvalidVersion:
+                current = None
+            ahead = []
+            for fix in vuln['fixed_versions']:
+                try:
+                    candidate = pkg_version.Version(fix)
+                except pkg_version.InvalidVersion:
+                    continue
+                if current is not None and candidate > current:
+                    ahead.append(candidate)
+            if not ahead:
+                self.stdout.write(self.style.WARNING(
+                    f"⚠ {package}: no fix above {vuln['current_version']} for "
+                    f"{vuln['vulnerability_id']}; update it by hand"))
+                continue
+            targets[package] = max(ahead + ([targets[package]] if package in targets else []))
+        return {package: str(target) for package, target in targets.items()}
+
     def _determine_severity(self, description):
         """Determine severity level from description."""
         description_lower = description.lower()

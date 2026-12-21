@@ -194,8 +194,8 @@ psycopg2-binary==2.9.10
 # Need to add:
 psutil>=5.9.0           # System monitoring
 scikit-learn>=1.3.0     # ML for performance prediction
-safety>=2.3.0           # Vulnerability scanning
 pip-audit>=2.6.0        # Dependency auditing
+# safety is not installed here: it needs filelock<4. See "Dependency Scanner Errors" in PERFORMANCE_MONITORING_COMPLETE.md.
 ```
 
 ### Frontend (JavaScript):

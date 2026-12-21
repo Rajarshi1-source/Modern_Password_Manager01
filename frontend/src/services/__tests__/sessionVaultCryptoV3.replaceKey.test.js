@@ -146,6 +146,13 @@ describe('replaceVaultKey', () => {
     expect(await v3.decryptItem(sealed)).toEqual({ secret: 'row' });
   });
 
+  it('gives up after a deadline, says the outcome is unknown and stops using the key', async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }));
+    await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
+    expect(vi.mocked(axios.post).mock.calls.at(-1)[2]).toEqual({ timeout: 60000 });
+    expect(v3.hasSessionKey()).toBe(false);
+  });
+
   it('refuses on a locked vault', async () => {
     v3.clearSessionKey();
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('Vault is locked.');

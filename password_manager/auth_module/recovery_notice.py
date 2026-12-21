@@ -116,6 +116,9 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
         notice = RecoveryNotice.objects.create(
             user=user, event=event, created_at=now,
             cancel_until=now if superseded else now + CANCEL_WINDOW,
+            # A later unlock's own notice carries the warning (and with it the
+            # one key replacement it allows); this one must not reopen it.
+            exposure_acknowledged_at=now if superseded and event == 'account_unlocked' else None,
             cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
             user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
         )
@@ -384,11 +387,17 @@ def leaves_no_recovery_factor(user):
     if others.exists() or factors_to_restore(user):
         return False
     # The lock's whole window, not the period's first notice: that notice may
-    # have been written well after the replacement it reports.
+    # have been written well after the replacement it reports. A replacement
+    # notice in the window counts however late it was written.
     locked = RecoveryNotice.objects.filter(user=user, locked_account=True).order_by(
         'created_at').values_list('created_at', flat=True).first()
-    return revoke.exists() or (locked is not None and VaultWrappedDEK.objects.filter(
-        user=user, key_replaced_at__gte=locked - CANCEL_WINDOW).exists())
+    if locked is None:
+        return revoke.exists()
+    start = locked - CANCEL_WINDOW
+    return (revoke.exists()
+            or VaultWrappedDEK.objects.filter(user=user, key_replaced_at__gte=start).exists()
+            or RecoveryNotice.objects.filter(
+                user=user, event='vault_key_replaced', created_at__gte=start).exists())
 
 
 def unlock_locked_account(user, operator, reason):

@@ -66,6 +66,19 @@ class CheckDependenciesTests(SimpleTestCase):
         self.assertIn('CVE-2020-13596', out.getvalue())
         self.assertIn('[HIGH] django 3.0.0', out.getvalue())
 
+    def test_fix_never_pins_below_the_installed_version(self):
+        report = {'dependencies': [{'name': 'django', 'version': '3.0.0', 'vulns': [
+            {'id': 'CVE-A', 'fix_versions': ['2.2.13', '3.0.7'], 'aliases': [], 'description': ''},
+            {'id': 'CVE-B', 'fix_versions': ['3.0.8'], 'aliases': [], 'description': ''},
+            {'id': 'CVE-C', 'fix_versions': ['2.2.1'], 'aliases': [], 'description': ''},
+        ]}]}
+        out = StringIO()
+        with fake_run(CompletedProcess([], 1, json.dumps(report), '')) as run:
+            call_command('check_dependencies', '--fix', stdout=out)
+        installs = [c.args[0] for c in run.call_args_list if c.args[0][:2] == ['pip', 'install']]
+        self.assertEqual(installs, [['pip', 'install', '--upgrade', 'django==3.0.8']])
+        self.assertIn('no fix above 3.0.0 for CVE-C', out.getvalue())
+
 
 class SaveResultsTests(TestCase):
     def save(self, report):
@@ -87,6 +100,14 @@ class SaveResultsTests(TestCase):
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertFalse(saved.has_vulnerabilities)
         self.assertEqual(saved.vulnerability_count, 0)
+
+    def test_an_unchanged_package_is_marked_checked(self):
+        from datetime import datetime, timezone as tz
+        old = datetime(2020, 1, 1, tzinfo=tz.utc)
+        DependencyVersion.objects.create(name='safe-pkg', ecosystem='python',
+                                         current_version='1.0', last_checked=old)
+        self.save({'dependencies': [{'name': 'safe-pkg', 'version': '1.0', 'vulns': []}]})
+        self.assertGreater(DependencyVersion.objects.get(name='safe-pkg').last_checked, old)
 
     def test_a_skipped_package_keeps_its_finding(self):
         self.save(REPORT)
