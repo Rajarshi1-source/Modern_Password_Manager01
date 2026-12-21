@@ -166,16 +166,35 @@ class TestReplaceKey:
         later = RecoveryAuditLog.objects.create(
             user=user, event_type='account_unlocked', event_data={})
         ack = '/api/auth/recovery-notices/acknowledge-exposure/'
-        r = client.post(ack, {'exposed_since': shown}, format='json')
+        r = client.post(ack, {'exposed_since': shown, 'login_verifier': VERIFIER}, format='json')
         assert r.status_code == 409
         assert unacknowledged_exposure(user) == later.timestamp
         current = r.json()['vault_exposed_since']
-        assert client.post(ack, {'exposed_since': current}, format='json').status_code == 200
+        assert client.post(ack, {'exposed_since': current, 'login_verifier': VERIFIER},
+                           format='json').status_code == 200
         assert unacknowledged_exposure(user) is None
 
-    def test_an_acknowledgement_with_a_bad_timestamp_is_refused(self, client, user, exposed):
+    @pytest.mark.parametrize('bad', ['soon', '2026-02-30T00:00:00Z'])
+    def test_an_acknowledgement_with_a_bad_timestamp_is_refused(self, client, user, exposed, bad):
         ack = '/api/auth/recovery-notices/acknowledge-exposure/'
-        assert client.post(ack, {'exposed_since': 'soon'}, format='json').status_code == 400
+        assert client.post(ack, {'exposed_since': bad}, format='json').status_code == 400
+
+    def test_a_stolen_session_alone_cannot_close_the_chance_to_replace(self, client, user, wrapped, exposed):
+        from auth_module.recovery_notice import unacknowledged_exposure
+        ack = '/api/auth/recovery-notices/acknowledge-exposure/'
+        wrong = base64.b64encode(b'w' * 32).decode()
+        assert client.post(ack, {}, format='json').status_code == 403
+        assert client.post(ack, {'login_verifier': wrong}, format='json').status_code == 403
+        assert unacknowledged_exposure(user) is not None
+        assert client.post(ack, {'login_verifier': VERIFIER}, format='json').status_code == 200
+        assert unacknowledged_exposure(user) is None
+
+    def test_after_the_replacement_closing_the_warning_needs_no_password(self, client, user, wrapped, exposed):
+        from auth_module.recovery_notice import unacknowledged_exposure
+        assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        r = client.post('/api/auth/recovery-notices/acknowledge-exposure/', {}, format='json')
+        assert r.status_code == 200
+        assert unacknowledged_exposure(user) is None
 
     def test_refused_twice_for_one_exposure(self, client, wrapped, exposed):
         assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
@@ -319,6 +338,13 @@ class TestStaleItems:
         assert r.json() == {'rewritten': 0}
         row.refresh_from_db()
         assert row.encrypted_data == envelope(wrapped.dek_id)
+
+    def test_skips_a_row_nested_too_deep_to_parse(self, client, user, wrapped):
+        self.item(user, '{"v":"svc-gcm-2","x":' + '[' * 100000 + ']' * 100000 + '}')
+        stale = self.item(user, envelope(uuid.uuid4()))
+        r = client.get(STALE_URL)
+        assert r.status_code == 200
+        assert [i['id'] for i in r.json()['items']] == [str(stale.id)]
 
     def test_lists_a_stale_row_whatever_its_spacing(self, client, user, wrapped):
         spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',

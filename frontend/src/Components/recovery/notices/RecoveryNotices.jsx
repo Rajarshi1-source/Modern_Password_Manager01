@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import ApiService from '../../../services/api';
+import { deriveLoginVerifier } from '../../../services/loginVerifier';
 import ReplaceVaultKey from './ReplaceVaultKey';
 
 /**
@@ -16,6 +17,7 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
   const [username, setUsername] = useState('');
   const [replacing, setReplacing] = useState(false);
   const [acknowledging, setAcknowledging] = useState(false);
+  const [ackPassword, setAckPassword] = useState('');
   const [error, setError] = useState('');
 
   function load() {
@@ -35,12 +37,18 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
 
   useEffect(load, []);
 
+  const replacedForThis = Boolean(
+    exposedSince && keyReplacedAt && new Date(keyReplacedAt) >= new Date(exposedSince));
+
   async function acknowledge() {
     if (replacing || acknowledging) return;
     setError('');
     setAcknowledging(true);
     try {
-      await ApiService.recoveryNotices.acknowledgeExposure(exposedSince);
+      // Until the key is replaced, closing the warning ends the chance to, so it
+      // takes the master password, as the replacement does.
+      const verifier = replacedForThis ? undefined : await deriveLoginVerifier(ackPassword, username);
+      await ApiService.recoveryNotices.acknowledgeExposure(exposedSince, verifier);
       setExposedSince(null);
     } catch (err) {
       // Support unlocked the account again: show that warning instead.
@@ -48,8 +56,9 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
         setExposedSince(err.response.data.vault_exposed_since);
       }
       const data = ApiService.handleError(err) || {};
-      setError(data.error || data.detail || 'Could not save that. Try again.');
+      setError(data.error || data.detail || err?.message || 'Could not save that. Try again.');
     } finally {
+      setAckPassword('');
       setAcknowledging(false);
     }
   }
@@ -93,12 +102,28 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
             <li>Replace other secrets stored there, such as notes, card numbers and authenticator seeds.</li>
             <li>Enroll a new recovery factor, and check the ones you already have are yours.</li>
           </ol>
-          {keyReplacedAt && new Date(keyReplacedAt) >= new Date(exposedSince) ? null : (
-            <p>Confirming this ends the warning, and the vault key can no longer be replaced from here.</p>
+          {replacedForThis ? null : (
+            <>
+              <p>Confirming this ends the warning, and the vault key can no longer be replaced from here.</p>
+              <label htmlFor="vault-exposure-password">Master password, to confirm</label>
+              <input
+                id="vault-exposure-password"
+                type="password"
+                autoComplete="current-password"
+                value={ackPassword}
+                onChange={(event) => setAckPassword(event.target.value)}
+                data-testid="vault-exposure-password"
+              />
+            </>
           )}
           {/* Closing the warning while the key is being replaced makes the server refuse
               the replacement, so neither starts while the other is under way. */}
-          <button type="button" onClick={acknowledge} disabled={replacing || acknowledging} data-testid="vault-exposure-acknowledge">
+          <button
+            type="button"
+            onClick={acknowledge}
+            disabled={replacing || acknowledging || (!replacedForThis && !ackPassword)}
+            data-testid="vault-exposure-acknowledge"
+          >
             I have done this
           </button>
         </div>

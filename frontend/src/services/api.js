@@ -186,8 +186,10 @@ const ApiService = {
   recoveryNotices: {
     list: () => api.get('/auth/recovery-notices/'),
     // `exposedSince`: the warning shown, so a newer unlock is not acknowledged with it.
-    acknowledgeExposure: (exposedSince) => api.post('/auth/recovery-notices/acknowledge-exposure/',
-      { exposed_since: exposedSince }),
+    // `loginVerifier`: needed while the key has not been replaced for it.
+    acknowledgeExposure: (exposedSince, loginVerifier) => api.post(
+      '/auth/recovery-notices/acknowledge-exposure/',
+      { exposed_since: exposedSince, login_verifier: loginVerifier }),
     cancel: (token) => api.post('/auth/recovery-notices/cancel/', { token }, { _noAuthRedirect: true }),
     cancelTimeLock: (token) => api.post('/auth/vault/time-locked/canary-ack/', { token }, { _noAuthRedirect: true }),
   },

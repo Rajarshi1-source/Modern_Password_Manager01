@@ -136,13 +136,16 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   await session.getByTestId('vault-exposure-banner').getByRole('link').click({ timeout: 30000 });
   await session.getByTestId('replace-vault-key').waitFor({ timeout: 30000 });
   await expect(session.getByTestId('vault-exposure-warning')).toContainText('can no longer be replaced');
+  // Closing the warning would end the chance to replace the key: it takes the password.
+  await expect(session.getByTestId('vault-exposure-acknowledge')).toBeDisabled();
+  await expect(session.getByTestId('vault-exposure-password')).toBeVisible();
 
   // A wrong password changes nothing, and is refused in the browser.
   const replaceBodies = [];
   session.on('request', (request) => {
     if (request.url().includes('/wrapped-dek/replace-key/')) replaceBodies.push(request.postData());
   });
-  await session.getByLabel('Master password').fill('not-the-master-password');
+  await session.getByLabel('Master password', { exact: true }).fill('not-the-master-password');
   await session.getByRole('button', { name: 'Replace vault key' }).click();
   await expect(session.getByRole('alert')).toContainText('Incorrect password', { timeout: 30000 });
   expect(replaceBodies).toHaveLength(0);
@@ -153,7 +156,7 @@ test('the owner replaces the vault key without losing an item', async ({ browser
 
   // Retried like enrolling: the login's own unlock can still be running.
   await expect(async () => {
-    await session.getByLabel('Master password').fill(password);
+    await session.getByLabel('Master password', { exact: true }).fill(password);
     await session.getByRole('button', { name: 'Replace vault key' }).click();
     await expect(session.getByTestId('replace-vault-key-done')).toBeVisible({ timeout: 20000 });
   }).toPass({ timeout: 90000 });
@@ -200,6 +203,8 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   await fresh.getByTestId('vault-exposure-banner').getByRole('link').click({ timeout: 30000 });
   await fresh.getByTestId('vault-key-replaced').waitFor({ timeout: 30000 });
   await expect(fresh.getByTestId('replace-vault-key')).toHaveCount(0);
+  // Replaced for this warning: closing it now needs no password.
+  await expect(fresh.getByTestId('vault-exposure-password')).toHaveCount(0);
 
   // A new factor wraps the new key.
   await enrollRecoveryKey(fresh, password);
