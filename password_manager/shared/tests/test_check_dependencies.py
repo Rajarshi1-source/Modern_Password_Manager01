@@ -70,7 +70,30 @@ class SaveResultsTests(TestCase):
 
     def test_a_package_no_longer_reported_is_cleared(self):
         self.save(REPORT)
-        self.save({'dependencies': []})
+        self.save({'dependencies': [{'name': 'Bad_Pkg', 'version': '1.1', 'vulns': []}]})
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertFalse(saved.has_vulnerabilities)
         self.assertEqual(saved.vulnerability_count, 0)
+
+    def test_a_skipped_package_keeps_its_finding(self):
+        self.save(REPORT)
+        self.save({'dependencies': [{'name': 'Bad_Pkg', 'skip_reason': 'not on PyPI'}]})
+        self.assertTrue(DependencyVersion.objects.get(name='bad-pkg').has_vulnerabilities)
+
+    def test_an_upgraded_package_is_no_longer_outdated(self):
+        self.save(REPORT)
+        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
+                cmd, 0, json.dumps({'dependencies': []}) if cmd[0] == 'pip-audit' else '[]', '')):
+            call_command('check_dependencies', '--save', stdout=StringIO())
+        self.assertFalse(DependencyVersion.objects.get(name='bad-pkg').update_available)
+
+    def test_spellings_of_one_package_share_a_record(self):
+        report = {'dependencies': [{'name': 'PyJWT', 'version': '1.0', 'vulns': [
+            {'id': 'CVE-2', 'fix_versions': [], 'aliases': [], 'description': ''}]}]}
+        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
+                cmd, 1 if cmd[0] == 'pip-audit' else 0, json.dumps(report) if cmd[0] == 'pip-audit'
+                else json.dumps([{'name': 'PyJWT', 'version': '1.0', 'latest_version': '2.0'}]), '')):
+            call_command('check_dependencies', '--save', stdout=StringIO())
+        saved = DependencyVersion.objects.get()
+        self.assertEqual(saved.name, 'pyjwt')
+        self.assertTrue(saved.has_vulnerabilities and saved.update_available)

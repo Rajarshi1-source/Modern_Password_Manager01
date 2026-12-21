@@ -26,7 +26,7 @@ All core performance monitoring and optimization features have been implemented:
 
 ```bash
 cd password_manager
-pip install psutil scikit-learn pandas numpy joblib safety pip-audit
+pip install psutil scikit-learn pandas numpy joblib pip-audit
 ```
 
 **Why**: Required for performance monitoring and ML models
@@ -330,7 +330,7 @@ A: The system is GDPR-compliant. User data is minimal and retention is configura
 **Solution**: Need 100+ historical records, wait 1-2 days
 
 **Issue**: Dependency scanner fails  
-**Solution**: Install `pip-audit` and `safety`: `pip install pip-audit safety`
+**Solution**: Install `pip-audit` with `pip install pip-audit`, and run `safety` outside this environment with `pipx run safety` (it needs filelock<4)
 
 **Issue**: Frontend metrics not reporting  
 **Solution**: Check CORS, authentication, console errors

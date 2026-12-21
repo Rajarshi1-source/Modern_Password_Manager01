@@ -625,17 +625,21 @@ export async function verifyMasterPassword(masterPassword) {
 
 export async function encryptItem(obj) {
   if (!sessionDEK) throw new Error('Vault is locked.');
+  // Read together, before the await: the session can change meanwhile, and an
+  // envelope must name the key that sealed it.
+  const key = sessionDEK;
+  const dekId = sessionDEKId;
   const iv = randomBytes(12);
   const ct = await window.crypto.subtle.encrypt(
     { name: 'AES-GCM', iv },
-    sessionDEK,
+    key,
     new TextEncoder().encode(JSON.stringify(obj)),
   );
   return JSON.stringify({
     v: PAYLOAD_VERSION,
     iv: toB64(iv),
     ct: toB64(new Uint8Array(ct)),
-    dek_id: sessionDEKId,
+    dek_id: dekId,
   });
 }
 

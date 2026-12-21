@@ -50,7 +50,7 @@
 ### Step 1: Install Backend Dependencies
 ```bash
 cd password_manager
-pip install psutil scikit-learn pandas numpy joblib safety pip-audit
+pip install psutil scikit-learn pandas numpy joblib pip-audit
 ```
 
 ### Step 2: Run Migrations
@@ -309,7 +309,7 @@ node scripts/check_dependencies.js --report --fix
 ## ✅ Final Checklist
 
 ### Backend Setup
-- [ ] Install dependencies: `pip install psutil scikit-learn pandas numpy joblib safety pip-audit`
+- [ ] Install dependencies: `pip install psutil scikit-learn pandas numpy joblib pip-audit`
 - [ ] Run migrations: `python manage.py migrate`
 - [ ] Start server: `python manage.py runserver`
 - [ ] Test health endpoint: `curl http://localhost:8000/api/performance/system-health/`

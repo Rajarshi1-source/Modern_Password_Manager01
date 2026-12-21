@@ -481,7 +481,7 @@ All files are correctly created and integrated! The system is **production-ready
 ### 1. Install Dependencies (Required)
 ```bash
 cd password_manager
-pip install psutil scikit-learn pandas numpy joblib safety pip-audit
+pip install psutil scikit-learn pandas numpy joblib pip-audit
 ```
 
 ### 2. Run Migrations (Required)
