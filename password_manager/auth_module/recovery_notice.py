@@ -103,15 +103,22 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
     from .quantum_recovery_models import RecoveryAuditLog
 
     token = secrets.token_urlsafe(32)
-    now = timezone.now()
-    superseded = occurred_at is not None and RecoveryAuditLog.objects.filter(
-        user=user, event_type='account_unlocked', timestamp__gt=occurred_at).exists()
-    notice = RecoveryNotice.objects.create(
-        user=user, event=event, created_at=now,
-        cancel_until=now if superseded else now + CANCEL_WINDOW,
-        cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
-        user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
-    )
+    # Under the account lock support's unlock takes before it ends the older
+    # links: an unlock either committed first (and is seen here) or comes after
+    # and ends this link too. Released before the email is sent.
+    with transaction.atomic():
+        if occurred_at is not None:
+            from .login_verifier import lock_sessions
+            lock_sessions(user.pk)
+        now = timezone.now()
+        superseded = occurred_at is not None and RecoveryAuditLog.objects.filter(
+            user=user, event_type='account_unlocked', timestamp__gt=occurred_at).exists()
+        notice = RecoveryNotice.objects.create(
+            user=user, event=event, created_at=now,
+            cancel_until=now if superseded else now + CANCEL_WINDOW,
+            cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
+            user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
+        )
     link = f"{settings.FRONTEND_URL.rstrip('/')}/recovery/cancel?notice={token}"
     notice.cancel_link = link
     if not send_email:
@@ -365,8 +372,9 @@ def leaves_no_recovery_factor(user):
     """True if the unlock would leave no way back into the vault but the master
     password: the server cannot open it, so only an active factor can. That is
     so if ``factors_to_revoke`` are the last ones, or if a key replacement in the
-    lock's period removed them all. Read from the key's row, not its notice,
+    lock's window removed them all. Read from the key's row, not its notice,
     which is written after the replacement commits."""
+    from .models import RecoveryNotice
     from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
 
     revoke = factors_to_revoke(user)
@@ -375,9 +383,12 @@ def leaves_no_recovery_factor(user):
     ).exclude(pk__in=revoke.values('pk'))
     if others.exists() or factors_to_restore(user):
         return False
-    _, since = _lock_period(user)
-    return revoke.exists() or (since is not None and VaultWrappedDEK.objects.filter(
-        user=user, key_replaced_at__gte=since).exists())
+    # The lock's whole window, not the period's first notice: that notice may
+    # have been written well after the replacement it reports.
+    locked = RecoveryNotice.objects.filter(user=user, locked_account=True).order_by(
+        'created_at').values_list('created_at', flat=True).first()
+    return revoke.exists() or (locked is not None and VaultWrappedDEK.objects.filter(
+        user=user, key_replaced_at__gte=locked - CANCEL_WINDOW).exists())
 
 
 def unlock_locked_account(user, operator, reason):
@@ -394,12 +405,15 @@ def unlock_locked_account(user, operator, reason):
     again if support was deceived, and the app warns that the vault may have been
     read until the owner acknowledges it (``unacknowledged_exposure``).
     """
-    from .login_verifier import revoke_sessions
+    from .login_verifier import lock_sessions, revoke_sessions
     from .models import RecoveryNotice, UserPasskey
     from .passkey_primary_recovery_models import PasskeyRecoveryBackup
     from .quantum_recovery_models import RecoveryAuditLog
     from .recovery_models_v2 import RecoveryWrappedDEK
 
+    # Before anything is read: a deferred notice writes its link under this
+    # lock (create_notice), so it is either ended below or sees this unlock.
+    lock_sessions(user.pk)
     # Worked out first: it depends on the notices changed below.
     revoked = list(factors_to_revoke(user).values_list('pk', flat=True))
     restored = factors_to_restore(user)

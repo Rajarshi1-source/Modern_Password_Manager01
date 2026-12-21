@@ -14,6 +14,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 import subprocess
+import sys
 import json
 import re
 from packaging import version as pkg_version
@@ -62,7 +63,7 @@ class Command(BaseCommand):
         self.stdout.write('Running pip-audit...')
         
         vulnerabilities = []
-        # Packages the scan assessed, by canonical name; None when that is
+        # Versions of the packages the scan assessed, by canonical name; None when that is
         # unknown (safety), so save_results clears no earlier finding.
         self.audited = None
         
@@ -80,8 +81,8 @@ class Command(BaseCommand):
             if result.returncode in (0, 1) and result.stdout.strip():
                 data = json.loads(result.stdout)
                 # A skipped package (not on PyPI, say) was not assessed.
-                audited = {canonicalize_name(dep['name']) for dep in data['dependencies']
-                           if not dep.get('skip_reason')}
+                audited = {canonicalize_name(dep['name']): dep['version']
+                           for dep in data['dependencies'] if not dep.get('skip_reason')}
                 
                 for dep in data['dependencies']:
                     for vuln in dep.get('vulns', []):
@@ -116,24 +117,34 @@ class Command(BaseCommand):
         vulnerabilities = []
         
         try:
+            # Safety cannot be installed here (it needs filelock<4), so it runs
+            # from its own environment: given nothing to read, it would scan
+            # that one and report this one clean.
+            installed = subprocess.run(
+                [sys.executable, '-m', 'pip', 'freeze'],
+                capture_output=True, text=True, timeout=60, check=True,
+            ).stdout
             result = subprocess.run(
-                ['safety', 'check', '--json'],
+                ['safety', 'check', '--json', '--stdin'],
+                input=installed,
                 capture_output=True,
                 text=True,
                 timeout=60
             )
             
             if result.stdout:
+                # The Safety 2.x report: an object, findings under "vulnerabilities".
                 data = json.loads(result.stdout)
                 
-                for vuln in data:
+                for vuln in data['vulnerabilities']:
+                    description = vuln.get('advisory') or 'No description'
                     vulnerabilities.append({
-                        'package': canonicalize_name(vuln[0]),
-                        'current_version': vuln[2],
-                        'vulnerability_id': vuln[3],
-                        'description': vuln[4],
-                        'fixed_versions': [vuln[1]],
-                        'severity': self._determine_severity(vuln[4])
+                        'package': canonicalize_name(vuln['package_name']),
+                        'current_version': vuln['analyzed_version'],
+                        'vulnerability_id': vuln.get('CVE') or vuln['vulnerability_id'],
+                        'description': description,
+                        'fixed_versions': vuln.get('fixed_versions') or [],
+                        'severity': self._determine_severity(description)
                     })
                 
                 self.stdout.write(self.style.SUCCESS(f'✅ Found {len(vulnerabilities)} vulnerabilities with safety'))
@@ -143,7 +154,10 @@ class Command(BaseCommand):
         
         # An empty list would be reported as "No vulnerabilities found".
         except FileNotFoundError as e:
-            raise CommandError('No scanner could run, so nothing was checked. Install pip-audit.') from e
+            raise CommandError(
+                'No scanner could run, so nothing was checked: pip-audit did not run (see above) and '
+                'Safety is not installed here. Fix pip-audit; Safety cannot share this '
+                'environment, since it needs filelock<4.') from e
         
         except CommandError:
             raise
@@ -258,11 +272,23 @@ class Command(BaseCommand):
         python = DependencyVersion.objects.filter(ecosystem='python')
 
         with transaction.atomic():
-            # A package the scan assessed and no longer reports is clean.
+            # A package the scan assessed is at the version it saw, and clean
+            # if it no longer reports it.
             if self.audited is not None:
-                python.filter(has_vulnerabilities=True, name__in=self.audited - found.keys()).update(
-                    has_vulnerabilities=False, vulnerability_count=0,
-                    vulnerability_details=None, last_checked=now)
+                for row in python.filter(name__in=list(self.audited)):
+                    fields = []
+                    if row.current_version != self.audited[row.name]:
+                        row.current_version = self.audited[row.name]
+                        fields.append('current_version')
+                    if row.has_vulnerabilities and row.name not in found:
+                        row.has_vulnerabilities = False
+                        row.vulnerability_count = 0
+                        row.vulnerability_details = None
+                        fields += ['has_vulnerabilities', 'vulnerability_count',
+                                   'vulnerability_details']
+                    if fields:
+                        row.last_checked = now
+                        row.save(update_fields=[*fields, 'last_checked'])
             if self.outdated_checked:
                 python.filter(update_available=True).exclude(
                     name__in=[pkg['package'] for pkg in outdated]).update(

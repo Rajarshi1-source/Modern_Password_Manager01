@@ -14,8 +14,12 @@
 # pip-audit failure. A minimal empty-ignore policy clears the noise
 # without altering scanning behavior.
 #
-# Add `ignore:` entries here only when a finding is genuinely
-# non-exploitable and tracked in an issue. Prefer upgrading the
+# Add `ignore-vulnerabilities:` entries here only when a finding is
+# genuinely non-exploitable and tracked in an issue. Prefer upgrading the
 # vulnerable package whenever possible.
-version: 1
-ignore: {}
+#
+# In the Safety 2.x schema: the `version: 1` / `ignore:` form this file had
+# was itself refused as invalid, so the scan never ran from this directory.
+security:
+  ignore-vulnerabilities:
+  continue-on-vulnerability-error: False

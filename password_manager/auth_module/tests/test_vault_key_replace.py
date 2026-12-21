@@ -14,7 +14,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
-from auth_module.login_verifier import access_token_revoked
+from auth_module.login_verifier import access_token_revoked, revoke_sessions
 from auth_module.models import LoginVerifierState
 from auth_module.recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
 from auth_module.recovery_notice import acknowledge_exposure, create_notice
@@ -164,6 +164,17 @@ class TestReplaceKey:
         assert access_token_revoked(user, token)
         token['iat'] += 1
         assert not access_token_revoked(user, token)
+
+    def test_a_later_revocation_in_that_second_keeps_its_cutoff(self, client, user, wrapped, exposed):
+        now = timezone.now().replace(microsecond=100000)
+        token = AccessToken.for_user(user)
+        token['iat'] = int(now.timestamp())
+        with patch('auth_module.login_verifier.timezone.now', return_value=now):
+            assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        with patch('auth_module.login_verifier.timezone.now',
+                   return_value=now.replace(microsecond=900000)):
+            revoke_sessions(user)  # a password reset later in the same second
+        assert access_token_revoked(user, token)
 
     def test_a_sign_in_in_that_second_waits_for_a_usable_token(self, client, user, wrapped, exposed):
         assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200

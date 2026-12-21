@@ -8,13 +8,14 @@ import { replaceVaultKey } from '../../../services/vaultEnvelope';
  * receives the new key only wrapped under the master password. `onReplaced`
  * signs this tab out: the server has already ended every session.
  */
-export default function ReplaceVaultKey({ username, onBusyChange, onReplaced }) {
+export default function ReplaceVaultKey({ username, disabled = false, onBusyChange, onReplaced }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   async function submit(event) {
     event.preventDefault();
+    if (disabled || busy) return;
     setBusy(true);
     onBusyChange?.(true);
     setError('');
@@ -52,7 +53,7 @@ export default function ReplaceVaultKey({ username, onBusyChange, onReplaced }) 
         onChange={(event) => setPassword(event.target.value)}
         required
       />
-      <button type="submit" disabled={busy || !password}>
+      <button type="submit" disabled={disabled || busy || !password}>
         {busy ? 'Replacing…' : 'Replace vault key'}
       </button>
     </form>

@@ -15,6 +15,7 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
   const [keyReplacedAt, setKeyReplacedAt] = useState(null);
   const [username, setUsername] = useState('');
   const [replacing, setReplacing] = useState(false);
+  const [acknowledging, setAcknowledging] = useState(false);
   const [error, setError] = useState('');
 
   function load() {
@@ -35,13 +36,17 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
   useEffect(load, []);
 
   async function acknowledge() {
+    if (replacing || acknowledging) return;
     setError('');
+    setAcknowledging(true);
     try {
       await ApiService.recoveryNotices.acknowledgeExposure();
       setExposedSince(null);
     } catch (err) {
       const data = ApiService.handleError(err) || {};
       setError(data.error || data.detail || 'Could not save that. Try again.');
+    } finally {
+      setAcknowledging(false);
     }
   }
 
@@ -74,6 +79,7 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
           ) : (
             <ReplaceVaultKey
               username={username}
+              disabled={acknowledging}
               onBusyChange={setReplacing}
               onReplaced={onVaultKeyReplaced}
             />
@@ -86,8 +92,9 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
           {keyReplacedAt && new Date(keyReplacedAt) >= new Date(exposedSince) ? null : (
             <p>Confirming this ends the warning, and the vault key can no longer be replaced from here.</p>
           )}
-          {/* Closing the warning while the key is being replaced makes the server refuse it. */}
-          <button type="button" onClick={acknowledge} disabled={replacing} data-testid="vault-exposure-acknowledge">
+          {/* Closing the warning while the key is being replaced makes the server refuse
+              the replacement, so neither starts while the other is under way. */}
+          <button type="button" onClick={acknowledge} disabled={replacing || acknowledging} data-testid="vault-exposure-acknowledge">
             I have done this
           </button>
         </div>

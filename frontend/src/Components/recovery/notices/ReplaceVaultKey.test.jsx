@@ -97,6 +97,24 @@ describe('RecoveryNotices', () => {
     await waitFor(() => expect(confirm.disabled).toBe(false));
   });
 
+  it('cannot start a replacement while the warning is being closed', async () => {
+    list({ vault_key_replaced_at: null });
+    let fail;
+    ApiService.recoveryNotices.acknowledgeExposure.mockReturnValue(
+      new Promise((_, reject) => { fail = reject; }));
+    ApiService.handleError.mockReturnValue({});
+    render(<RecoveryNotices />);
+    await screen.findByTestId('replace-vault-key');
+    fireEvent.click(screen.getByTestId('vault-exposure-acknowledge'));
+    submit();
+    expect(replaceVaultKey).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Replace vault key' }).disabled).toBe(true);
+    expect(screen.getByTestId('vault-exposure-acknowledge').disabled).toBe(true);
+    fail(new Error('Request failed'));
+    await waitFor(() => expect(screen.getByTestId('vault-exposure-acknowledge').disabled).toBe(false));
+    expect(screen.getByRole('button', { name: 'Replace vault key' }).disabled).toBe(false);
+  });
+
   it('says it is done once replaced for this exposure', async () => {
     list({ vault_key_replaced_at: '2026-11-02T10:00:00Z' });
     render(<RecoveryNotices />);
