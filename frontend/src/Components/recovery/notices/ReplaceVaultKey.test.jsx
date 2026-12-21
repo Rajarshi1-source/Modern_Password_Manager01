@@ -37,6 +37,16 @@ describe('ReplaceVaultKey', () => {
     expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice');
   });
 
+  it('does not sign out a session that signed in while it was running', async () => {
+    replaceVaultKey.mockResolvedValue({ dekId: 'new', current: false });
+    const onReplaced = vi.fn();
+    render(<ReplaceVaultKey username="alice" onReplaced={onReplaced} />);
+    submit();
+    await waitFor(() => expect(replaceVaultKey).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByLabelText('Master password').value).toBe(''));
+    expect(onReplaced).not.toHaveBeenCalled();
+  });
+
   it('shows a wrong password and clears the field', async () => {
     replaceVaultKey.mockRejectedValue(new Error('Incorrect password or corrupted vault key.'));
     const onReplaced = vi.fn();

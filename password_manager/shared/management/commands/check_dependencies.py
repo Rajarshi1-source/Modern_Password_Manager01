@@ -66,6 +66,8 @@ class Command(BaseCommand):
         # Versions of the packages the scan assessed, by canonical name; None when that is
         # unknown (safety), so save_results clears no earlier finding.
         self.audited = None
+        # Every package pip-audit listed, skipped ones too: what is installed.
+        self.installed = None
         
         try:
             # Try pip-audit first (recommended)
@@ -83,6 +85,7 @@ class Command(BaseCommand):
                 # A skipped package (not on PyPI, say) was not assessed.
                 audited = {canonicalize_name(dep['name']): dep['version']
                            for dep in data['dependencies'] if not dep.get('skip_reason')}
+                installed = {canonicalize_name(dep['name']) for dep in data['dependencies']}
                 
                 for dep in data['dependencies']:
                     for vuln in dep.get('vulns', []):
@@ -97,6 +100,7 @@ class Command(BaseCommand):
                         })
                 
                 self.audited = audited
+                self.installed = installed
                 self.stdout.write(self.style.SUCCESS(f'✅ Found {len(vulnerabilities)} vulnerabilities with pip-audit'))
             else:
                 self.stdout.write(self.style.WARNING(f'⚠ pip-audit failed, trying safety... {result.stderr[-500:]}'))
@@ -275,6 +279,8 @@ class Command(BaseCommand):
             # A package the scan assessed is at the version it saw, and clean
             # if it no longer reports it.
             if self.audited is not None:
+                # No longer installed: its finding no longer applies here.
+                python.exclude(name__in=list(self.installed)).delete()
                 for row in python.filter(name__in=list(self.audited)):
                     fields = []
                     if row.current_version != self.audited[row.name]:
