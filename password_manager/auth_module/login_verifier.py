@@ -102,6 +102,14 @@ def revoke_sessions(user, same_second=False):
     revoked_at = timezone.now()
     if same_second:
         revoked_at = revoked_at.replace(microsecond=0) + timedelta(seconds=1)
+    # Never moved back: a later revocation in the same second as a
+    # ``same_second`` one would otherwise accept that second's tokens again.
+    current = (
+        LoginVerifierState.objects.filter(user=user)
+        .values_list('sessions_revoked_at', flat=True).first()
+    )
+    if current is not None and current > revoked_at:
+        revoked_at = current
     LoginVerifierState.objects.update_or_create(
         user=user, defaults={'sessions_revoked_at': revoked_at},
     )

@@ -194,7 +194,7 @@ describe('re-encrypting rows at sign-in', () => {
     let page = 0;
     vi.mocked(axios.get).mockImplementation(async (url) => {
       if (url === '/api/vault/') return { data: { results: [], next: null } };
-      const data = pages[page];
+      const data = pages[page] || { items: [], next: null };
       page += 1;
       return { data };
     });
@@ -243,13 +243,22 @@ describe('re-encrypting rows at sign-in', () => {
     expect(axios.post).toHaveBeenCalledTimes(1); // only the replacement itself
   });
 
-  it('follows pages by cursor', async () => {
+  it('follows pages by cursor from a random row, then from the start back to it', async () => {
     await replace(SECOND_ID);
     await signIn();
-    serve([{ items: [], next: 'cursor' }, { items: [], next: null }]);
+    const start = '80000000-0000-4000-8000-000000000000';
+    vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(start);
+    const before = '40000000-0000-4000-8000-000000000000';
+    const past = 'c0000000-0000-4000-8000-000000000000';
+    serve([
+      { items: [], next: past }, { items: [], next: null },
+      { items: [], next: before }, { items: [], next: past }, { items: [], next: null },
+    ]);
     await migrate();
     const stale = vi.mocked(axios.get).mock.calls.filter(([url]) => url.endsWith('/stale-items/'));
-    expect(stale.map(([, opts]) => opts.params)).toEqual([{}, { after: 'cursor' }]);
+    expect(stale.map(([, opts]) => opts.params)).toEqual([
+      { after: start }, { after: past }, {}, { after: before },
+    ]);
   });
 
   it('survives a throttled server, leaving the rest for the next sign-in', async () => {

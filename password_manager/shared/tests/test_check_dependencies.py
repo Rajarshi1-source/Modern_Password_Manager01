@@ -53,6 +53,19 @@ class CheckDependenciesTests(SimpleTestCase):
             with self.subTest(audit=audit), fake_run(audit), self.assertRaises(CommandError):
                 call_command('check_dependencies', stdout=StringIO())
 
+    def test_safety_scans_this_environment_and_reads_its_report(self):
+        report = {'report_meta': {}, 'vulnerabilities': [{
+            'vulnerability_id': '38372', 'package_name': 'Django', 'analyzed_version': '3.0.0',
+            'advisory': 'An XSS', 'CVE': 'CVE-2020-13596', 'fixed_versions': ['3.0.7']}]}
+        out = StringIO()
+        with fake_run(FileNotFoundError('pip-audit'), CompletedProcess([], 64, json.dumps(report), '')) as run:
+            call_command('check_dependencies', stdout=out)
+        safety = next(c for c in run.call_args_list if c.args[0][0] == 'safety')
+        self.assertIn('--stdin', safety.args[0])
+        self.assertEqual(safety.kwargs['input'], json.dumps(OUTDATED))  # what pip freeze printed
+        self.assertIn('CVE-2020-13596', out.getvalue())
+        self.assertIn('[HIGH] django 3.0.0', out.getvalue())
+
 
 class SaveResultsTests(TestCase):
     def save(self, report):
@@ -78,14 +91,19 @@ class SaveResultsTests(TestCase):
     def test_a_skipped_package_keeps_its_finding(self):
         self.save(REPORT)
         self.save({'dependencies': [{'name': 'Bad_Pkg', 'skip_reason': 'not on PyPI'}]})
-        self.assertTrue(DependencyVersion.objects.get(name='bad-pkg').has_vulnerabilities)
+        saved = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertTrue(saved.has_vulnerabilities)
+        self.assertEqual(saved.current_version, '1.0')
 
     def test_an_upgraded_package_is_no_longer_outdated(self):
         self.save(REPORT)
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps({'dependencies': []}) if cmd[0] == 'pip-audit' else '[]', '')):
+                cmd, 0, json.dumps({'dependencies': [{'name': 'bad-pkg', 'version': '2.0', 'vulns': []}]})
+                if cmd[0] == 'pip-audit' else '[]', '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
-        self.assertFalse(DependencyVersion.objects.get(name='bad-pkg').update_available)
+        saved = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertFalse(saved.update_available or saved.has_vulnerabilities)
+        self.assertEqual(saved.current_version, '2.0')
 
     def test_spellings_of_one_package_share_a_record(self):
         report = {'dependencies': [{'name': 'PyJWT', 'version': '1.0', 'vulns': [

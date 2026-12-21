@@ -121,7 +121,12 @@ const STALE_ITEMS_URL = '/api/auth/vault/wrapped-dek/stale-items/';
 async function reencryptRetiredKeyItems() {
   let rewritten = 0;
   try {
-    let after = null;
+    // From a random row to the end, then from the start back to it: a pass cut
+    // short (the page cap, a 429) begins elsewhere next time, so rows this
+    // browser cannot move never keep it from reaching the ones after them.
+    const start = crypto.randomUUID();
+    let after = start;
+    let wrapped = false;
     for (let page = 0; page < FETCH_ALL_MAX_PAGES; page += 1) {
       // eslint-disable-next-line no-await-in-loop -- sequential by design
       const { data } = await axios.get(STALE_ITEMS_URL, { params: after ? { after } : {} });
@@ -152,7 +157,12 @@ async function reencryptRetiredKeyItems() {
         rewritten += written.rewritten;
       }
       after = data.next;
-      if (!after) break;
+      if (!after) {
+        if (wrapped) break;
+        wrapped = true;
+      } else if (wrapped && after >= start) {
+        break;
+      }
     }
   } catch (err) {
     // eslint-disable-next-line no-console

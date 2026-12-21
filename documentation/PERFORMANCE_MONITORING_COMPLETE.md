@@ -652,7 +652,7 @@ for rec in recommendations:
 **Solution**:
 ```bash
 pip install pip-audit
-pipx run safety --version  # Safety needs filelock<4, so it stays out of this environment
+pipx install "safety==2.3.5"  # the fallback; needs filelock<4, so it gets its own environment
 ```
 
 ### Frontend Metrics Not Reporting
