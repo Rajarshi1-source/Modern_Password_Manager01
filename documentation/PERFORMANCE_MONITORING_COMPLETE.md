@@ -113,7 +113,6 @@ Successfully implemented a comprehensive performance monitoring and optimization
     - Added `pandas>=2.0.0`
     - Added `numpy>=1.24.0`
     - Added `psutil>=5.9.0`
-    - Added `safety>=2.3.0`
     - Added `pip-audit>=2.6.0`
 
 ### Documentation
@@ -652,7 +651,11 @@ for rec in recommendations:
 **Solution**:
 ```bash
 pip install pip-audit
-pipx install "safety==2.3.5"  # the fallback; needs filelock<4, so it gets its own environment
+# Optional fallback. Safety needs filelock<4, so it gets its own environment:
+python -m pip install --user pipx
+python -m pipx ensurepath        # puts pipx's apps on PATH; open a new shell after it
+pipx install "safety==2.3.5"
+safety --version                 # must work from the shell that runs check_dependencies
 ```
 
 ### Frontend Metrics Not Reporting

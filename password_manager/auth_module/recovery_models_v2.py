@@ -96,6 +96,9 @@ class VaultWrappedDEK(models.Model):
     rotated_at = models.DateTimeField(null=True, blank=True)
     retired_keys = models.JSONField(
         default=list,
+        # Also in the schema, so a process on the previous release (which
+        # does not know the column) can still enroll a vault key.
+        db_default=[],
         blank=True,
         help_text="Replaced DEKs, oldest first: [{v, dek_id, iv, wrapped}], each "
                   "encrypted under the DEK that replaced it; server never inspects 'wrapped'.",

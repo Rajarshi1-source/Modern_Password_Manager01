@@ -330,7 +330,7 @@ A: The system is GDPR-compliant. User data is minimal and retention is configura
 **Solution**: Need 100+ historical records, wait 1-2 days
 
 **Issue**: Dependency scanner fails  
-**Solution**: Install `pip-audit` with `pip install pip-audit`. For the Safety fallback, install it in its own environment with `pipx install "safety==2.3.5"` (it needs filelock<4); the scanner passes it this environment's packages
+**Solution**: Install `pip-audit` with `pip install pip-audit`. For the Safety fallback, install it in its own environment (it needs filelock<4): `python -m pip install --user pipx`, `python -m pipx ensurepath`, open a new shell, then `pipx install "safety==2.3.5"`. Check that `safety --version` works from the shell that runs the scanner; it passes Safety this environment's packages
 
 **Issue**: Frontend metrics not reporting  
 **Solution**: Check CORS, authentication, console errors

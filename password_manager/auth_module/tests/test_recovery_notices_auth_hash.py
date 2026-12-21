@@ -910,6 +910,29 @@ class UnlockLockedAccountTests(TestCase):
         with self.assertRaises(CommandError):
             self._unlock()
 
+    def test_a_replacement_reported_after_the_window_still_needs_a_decision(self):
+        # Written four days late: its own notice still says it happened.
+        from datetime import timedelta
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        VaultWrappedDEK.objects.filter(user=self.user).update(
+            key_replaced_at=timezone.now() - timedelta(hours=96))
+        link = create_notice(self.user, 'vault_key_replaced').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        with self.assertRaises(CommandError):
+            self._unlock()
+
+    def test_an_older_unlock_notice_written_late_does_not_reopen_the_warning(self):
+        from auth_module.recovery_notice import (
+            acknowledge_exposure, create_notice, unacknowledged_exposure)
+        happened = timezone.now()
+        self._lock()
+        self._unlock()
+        acknowledge_exposure(self.user)
+        create_notice(self.user, 'account_unlocked', occurred_at=happened)
+        self.assertIsNone(unacknowledged_exposure(self.user))
+
     def test_the_replacement_email_says_what_a_lock_cannot_undo(self):
         from auth_module.recovery_notice import create_notice
         create_notice(self.user, 'vault_key_replaced')

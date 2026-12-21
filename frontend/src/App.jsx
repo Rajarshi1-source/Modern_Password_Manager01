@@ -1933,7 +1933,7 @@ function App() {
     sessionVaultCryptoV3.clearSessionKey();
     ApiService.clearDeviceFingerprint();
     clearStoredTokens();
-    clearStoredUser();
+    clearStoredUser('user');
     window.location.assign('/');
   }, []);
 

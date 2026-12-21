@@ -352,9 +352,16 @@ class VaultStaleItemsView(APIView):
             # Only forward: a stale device must not move a row back under an old key.
             if dek_ids - {str(row.dek_id)}:
                 return Response({'error': 'invalid items'}, status=400)
+            # Only rows the GET lists: one already under the current key is an
+            # ordinary edit, which must go through the vault API and its sync.
+            stale = (
+                EncryptedVaultItem.objects
+                .filter(user=request.user, encrypted_data__contains=f'"v":"{ITEM_VERSION}"')
+                .exclude(encrypted_data__contains=f'"dek_id":"{row.dek_id}"')
+            )
             for item_id, updated_at, encrypted_data in parsed:
-                rewritten += EncryptedVaultItem.objects.filter(
-                    id=item_id, user=request.user, updated_at=updated_at,
+                rewritten += stale.filter(
+                    id=item_id, updated_at=updated_at,
                 ).update(encrypted_data=encrypted_data)
         return Response({'rewritten': rewritten})
 
