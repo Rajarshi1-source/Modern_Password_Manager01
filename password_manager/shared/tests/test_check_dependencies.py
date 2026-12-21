@@ -120,6 +120,19 @@ class SaveResultsTests(TestCase):
             call_command('check_dependencies', '--save', stdout=StringIO())
         self.assertFalse(DependencyVersion.objects.filter(name='bad-pkg').exists())
 
+    def test_the_outdated_list_keeps_the_audited_version(self):
+        # Upgraded between the two scans: the findings belong to the audited 1.0.
+        # A clean package new to the records takes its audited version too.
+        listed = [{'name': 'bad-pkg', 'version': '1.1', 'latest_version': '2.0'},
+                  {'name': 'safe-pkg', 'version': '1.1', 'latest_version': '2.0'}]
+        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
+                cmd, 0, json.dumps(REPORT) if cmd[0] == 'pip-audit' else json.dumps(listed), '')):
+            call_command('check_dependencies', '--save', stdout=StringIO())
+        bad = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertEqual((bad.current_version, bad.latest_version, bad.has_vulnerabilities),
+                         ('1.0', '2.0', True))
+        self.assertEqual(DependencyVersion.objects.get(name='safe-pkg').current_version, '1.0')
+
     def test_a_skipped_package_keeps_its_finding(self):
         self.save(REPORT)
         self.save({'dependencies': [{'name': 'Bad_Pkg', 'skip_reason': 'not on PyPI'}]})

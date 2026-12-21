@@ -141,7 +141,7 @@ describe('replaceVaultKey', () => {
 
   it('keeps the session when the server refuses, so nothing is lost', async () => {
     const sealed = await v3.encryptItem({ secret: 'row' });
-    vi.mocked(axios.post).mockRejectedValueOnce(new Error('403'));
+    vi.mocked(axios.post).mockRejectedValueOnce(Object.assign(new Error('403'), { response: { status: 403 } }));
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('403');
     expect(await v3.decryptItem(sealed)).toEqual({ secret: 'row' });
   });
@@ -151,6 +151,21 @@ describe('replaceVaultKey', () => {
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
     expect(vi.mocked(axios.post).mock.calls.at(-1)[2]).toEqual({ timeout: 60000 });
     expect(v3.hasSessionKey()).toBe(false);
+  });
+
+  it('treats a dropped connection as an unknown outcome too', async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
+    await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
+    expect(v3.hasSessionKey()).toBe(false);
+  });
+
+  it('sends nothing if the session changed before the request', async () => {
+    const pending = v3.replaceVaultKey(PASSWORD, USERNAME);
+    v3.clearSessionKey(); // signed out...
+    await signIn(); // ...and in again, before the request was sent
+    await expect(pending).rejects.toThrow('Nothing was replaced');
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(v3.hasSessionKey()).toBe(true);
   });
 
   it('leaves a session signed in meanwhile alone', async () => {

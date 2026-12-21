@@ -306,7 +306,9 @@ class VaultStaleItemsView(APIView):
             return Response({'items': [], 'next': None})
         stale = (
             EncryptedVaultItem.objects
-            .filter(user=request.user, encrypted_data__contains=f'"v":"{ITEM_VERSION}"')
+            # The bare version, not its compact JSON: the item API stores the
+            # text as sent, and the parsed check below decides.
+            .filter(user=request.user, encrypted_data__contains=ITEM_VERSION)
             .exclude(encrypted_data__contains=f'"dek_id":"{row.dek_id}"')
             .order_by('id')
         )

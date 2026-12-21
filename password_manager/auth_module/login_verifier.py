@@ -88,7 +88,7 @@ def mark_login_verifier(user):
 def revoke_sessions(user, same_second=False):
     """End every session of ``user`` after its credential was replaced
     through recovery or an email reset: blacklist its live refresh tokens,
-    drop its legacy DRF token, and record the time so access tokens issued
+    drop its legacy DRF token and its Django sessions, and record the time so access tokens issued
     before it are refused too (``access_token_revoked``).
 
     ``same_second`` also refuses access tokens issued in the current second,
@@ -131,6 +131,30 @@ def revoke_sessions(user, same_second=False):
             ignore_conflicts=True,
         )
     Token.objects.filter(user=user).delete()
+    _end_django_sessions(user)
+
+
+def _end_django_sessions(user):
+    """Delete the account's server-side Django sessions (a passkey sign-in
+    and the admin create them). A vault-key replacement leaves the password,
+    and so the session's auth hash, unchanged, so these would otherwise stay
+    valid. The session table has no user column: live rows are decoded.
+    Session engines that keep nothing enumerable server-side (cache,
+    signed cookies) are left to their expiry."""
+    from django.conf import settings
+    if settings.SESSION_ENGINE not in (
+            'django.contrib.sessions.backends.db',
+            'django.contrib.sessions.backends.cached_db'):
+        return
+    from importlib import import_module
+    from django.contrib.auth import SESSION_KEY
+    from django.contrib.sessions.models import Session
+    store = import_module(settings.SESSION_ENGINE).SessionStore
+    pk = str(user.pk)
+    for row in Session.objects.filter(expire_date__gt=timezone.now()).iterator():
+        if str(row.get_decoded().get(SESSION_KEY)) == pk:
+            # Through the store, so cached_db drops its cache entry too.
+            store(session_key=row.session_key).delete()
 
 
 def lock_sessions(user_id):

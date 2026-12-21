@@ -27,6 +27,20 @@ describe('vault exposure warning', () => {
     expect(ApiService.recoveryNotices.acknowledgeExposure).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('vault-exposure-acknowledge'));
     await waitFor(() => expect(screen.queryByTestId('vault-exposure-warning')).toBeNull());
+    expect(ApiService.recoveryNotices.acknowledgeExposure).toHaveBeenCalledWith('2026-11-01T10:00:00Z');
+  });
+
+  it('shows a newer unlock instead of hiding it', async () => {
+    ApiService.recoveryNotices.list.mockResolvedValue(exposed);
+    const err = new Error('409');
+    err.response = { status: 409, data: { vault_exposed_since: '2026-11-02T10:00:00Z' } };
+    ApiService.recoveryNotices.acknowledgeExposure.mockRejectedValue(err);
+    ApiService.handleError.mockReturnValue({ error: 'Support unlocked your account again.' });
+    render(<MemoryRouter><RecoveryNotices /></MemoryRouter>);
+    await screen.findByTestId('vault-exposure-warning');
+    fireEvent.click(screen.getByTestId('vault-exposure-acknowledge'));
+    await screen.findByText('Support unlocked your account again.');
+    expect(screen.getByTestId('vault-exposure-warning')).toBeTruthy();
   });
 
   it('keeps the warning when the acknowledgement fails', async () => {
@@ -96,8 +110,8 @@ describe('recovery notice requests', () => {
   it.each([
     ['cancel', (n) => n.cancel('tok-123'),
       ['/auth/recovery-notices/cancel/', { token: 'tok-123' }, { _noAuthRedirect: true }]],
-    ['acknowledgeExposure', (n) => n.acknowledgeExposure(),
-      ['/auth/recovery-notices/acknowledge-exposure/']],
+    ['acknowledgeExposure', (n) => n.acknowledgeExposure('2026-11-01T10:00:00Z'),
+      ['/auth/recovery-notices/acknowledge-exposure/', { exposed_since: '2026-11-01T10:00:00Z' }]],
   ])('%s sends what the endpoint reads', async (_name, call, expected) => {
     const { default: RealApi, api } = await vi.importActual('../../../services/api');
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} });

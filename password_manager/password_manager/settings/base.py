@@ -529,7 +529,11 @@ DATABASES = {
         'PORT': _DB_PORT,
         'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '60')),
         'CONN_HEALTH_CHECKS': _USE_POSTGRES,
-        'OPTIONS': dict(_PG_OPTIONS) if _USE_POSTGRES else {},
+        # SQLite (development): IMMEDIATE takes the write lock at BEGIN, so
+        # two transactions that read and then write queue on `timeout`
+        # instead of one failing at once with "database is locked".
+        'OPTIONS': dict(_PG_OPTIONS) if _USE_POSTGRES else {
+            'transaction_mode': 'IMMEDIATE', 'timeout': 20},
     },
     # Vestigial alias: nothing in the codebase does `using='postgresql'`, and the
     # router (DATABASE_ROUTERS below) only ever addresses 'default'/'replica'.

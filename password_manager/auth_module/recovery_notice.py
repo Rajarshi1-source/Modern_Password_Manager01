@@ -490,12 +490,22 @@ def unacknowledged_exposure(user):
     return None if acknowledged else unlocked_at
 
 
-def acknowledge_exposure(user):
+@transaction.atomic
+def acknowledge_exposure(user, seen=None):
+    """Acknowledge the open exposure. ``seen`` is the ``vault_exposed_since``
+    the owner was shown; if a newer support unlock has replaced it, nothing
+    is acknowledged and False is returned, so an acknowledgement meant for
+    one unlock never covers the next. Runs under the account lock the unlock
+    takes, so neither can pass the other between the read and the write."""
+    from .login_verifier import lock_sessions
     from .models import RecoveryNotice
 
+    lock_sessions(user.pk)
     unlocked_at = unacknowledged_exposure(user)
     if unlocked_at is None:
-        return
+        return True
+    if seen is not None and seen != unlocked_at:
+        return False
     now = timezone.now()
     if not RecoveryNotice.objects.filter(
             user=user, event='account_unlocked', created_at__gte=unlocked_at,
@@ -507,6 +517,7 @@ def acknowledge_exposure(user):
             cancel_token_hash=_token_hash(secrets.token_urlsafe(32)),
             exposure_acknowledged_at=now,
         )
+    return True
 
 
 def _lock_account(user):
