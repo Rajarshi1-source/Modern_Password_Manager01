@@ -309,16 +309,22 @@ class Command(BaseCommand):
                         'last_checked': now,
                     }
                 )
-            # Says nothing about vulnerabilities, so it leaves those fields alone.
+            # Says nothing about vulnerabilities, so it leaves those fields alone,
+            # and the version of a package a scan assessed: it was listed later,
+            # and an upgrade in between would pair the old findings with it.
+            assessed = {*found, *(self.audited or ())}
             for pkg in outdated:
+                defaults = {
+                    'latest_version': pkg['latest_version'],
+                    'update_available': True,
+                    'last_checked': now,
+                }
+                version = (self.audited or {}).get(pkg['package'], pkg['current_version'])
+                if pkg['package'] not in assessed:
+                    defaults['current_version'] = version
                 DependencyVersion.objects.update_or_create(
-                    name=pkg['package'], ecosystem='python',
-                    defaults={
-                        'current_version': pkg['current_version'],
-                        'latest_version': pkg['latest_version'],
-                        'update_available': True,
-                        'last_checked': now,
-                    }
+                    name=pkg['package'], ecosystem='python', defaults=defaults,
+                    create_defaults={**defaults, 'current_version': version},
                 )
 
         saved_count = len({*found, *(pkg['package'] for pkg in outdated)})

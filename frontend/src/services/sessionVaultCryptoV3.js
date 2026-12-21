@@ -363,6 +363,11 @@ export async function replaceVaultKey(masterPassword, username) {
   }
 
   const loginVerifier = await deriveLoginVerifier(masterPassword, username);
+  // The derivation takes seconds. If this session ended and another signed in
+  // meanwhile, the request would go out with that session's token and end it.
+  if (generation !== sessionGeneration) {
+    throw new Error('You were signed out while this was running. Nothing was replaced.');
+  }
   let data;
   try {
     ({ data } = await axios.post(REPLACE_KEY_URL, {
@@ -372,17 +377,19 @@ export async function replaceVaultKey(masterPassword, username) {
       login_verifier: loginVerifier,
     }, { timeout: REPLACE_KEY_TIMEOUT_MS }));
   } catch (err) {
-    if (err?.code !== 'ECONNABORTED' && err?.code !== 'ETIMEDOUT') throw err;
-    // The server may have replaced the key and ended this session: do not keep
+    // A refusal has a response and changed nothing. Without one (a timeout, a
+    // dropped connection) the request may have committed: the server may have
+    // replaced the key and ended this session, so do not keep
     // sealing items under a key that may be retired, and do not retry from here.
     // A session signed in since is not this one's to end.
+    if (err?.response) throw err;
     if (generation === sessionGeneration) clearSessionKey();
-    throw new Error('No answer from the server in time. The vault key may already have been '
+    throw new Error('No answer from the server. The vault key may already have been '
       + 'replaced, so do not try again from here: sign out and sign in again to see which.');
   }
   // This session has ended on the server, and holds a key that is now replaced.
-  // `current` is false if another session was signed in meanwhile: that one
-  // stays, and so do its tokens.
+  // `current` is false if another session was signed in while the request was
+  // in flight: its key stays here (the server may still have ended its tokens).
   const current = generation === sessionGeneration;
   if (current) clearSessionKey();
   return { dekId: data.dek_id, current };

@@ -20,6 +20,8 @@ from .recovery_models_v2 import VaultWrappedDEK
 from .recovery_throttling import RecoveryNoticeCancelThrottle
 
 from .models import RecoveryNotice
+from django.utils.dateparse import parse_datetime
+
 from .recovery_notice import acknowledge_exposure, cancel_from_notice, unacknowledged_exposure
 
 CANCEL_ANSWER = (
@@ -51,7 +53,16 @@ def list_recovery_notices(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def acknowledge_vault_exposure(request):
-    acknowledge_exposure(request.user)
+    seen = request.data.get('exposed_since')
+    if seen is not None:
+        seen = parse_datetime(seen) if isinstance(seen, str) else None
+        if seen is None:
+            return Response({'error': 'invalid exposed_since'}, status=400)
+    if not acknowledge_exposure(request.user, seen):
+        # A newer unlock replaced the one the owner was shown: show it instead.
+        return Response({'error': 'Support unlocked your account again. Review the new warning.',
+                         'vault_exposed_since': unacknowledged_exposure(request.user)},
+                        status=status.HTTP_409_CONFLICT)
     return Response({'vault_exposed_since': None})
 
 

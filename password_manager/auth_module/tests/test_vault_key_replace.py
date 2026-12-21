@@ -148,6 +148,35 @@ class TestReplaceKey:
         acknowledge_exposure(user)  # with no notice to mark, it records one
         assert unacknowledged_exposure(user) is None
 
+    def test_ends_django_sessions(self, client, user, wrapped, exposed):
+        # A passkey sign-in keeps a server-side session; the replacement leaves
+        # the password, and so that session's auth hash, unchanged.
+        from django.contrib.sessions.models import Session
+        other = User.objects.create_user(username='bob', password='x')
+        mine, theirs = APIClient(), APIClient()
+        mine.force_login(user)
+        theirs.force_login(other)
+        assert Session.objects.count() == 2
+        assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        assert [s.get_decoded()['_auth_user_id'] for s in Session.objects.all()] == [str(other.pk)]
+
+    def test_an_acknowledgement_covers_only_the_unlock_it_saw(self, client, user, wrapped, exposed):
+        from auth_module.recovery_notice import unacknowledged_exposure
+        shown = client.get('/api/auth/recovery-notices/').json()['vault_exposed_since']
+        later = RecoveryAuditLog.objects.create(
+            user=user, event_type='account_unlocked', event_data={})
+        ack = '/api/auth/recovery-notices/acknowledge-exposure/'
+        r = client.post(ack, {'exposed_since': shown}, format='json')
+        assert r.status_code == 409
+        assert unacknowledged_exposure(user) == later.timestamp
+        current = r.json()['vault_exposed_since']
+        assert client.post(ack, {'exposed_since': current}, format='json').status_code == 200
+        assert unacknowledged_exposure(user) is None
+
+    def test_an_acknowledgement_with_a_bad_timestamp_is_refused(self, client, user, exposed):
+        ack = '/api/auth/recovery-notices/acknowledge-exposure/'
+        assert client.post(ack, {'exposed_since': 'soon'}, format='json').status_code == 400
+
     def test_refused_twice_for_one_exposure(self, client, wrapped, exposed):
         assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
         wrapped.refresh_from_db()
@@ -291,6 +320,12 @@ class TestStaleItems:
         row.refresh_from_db()
         assert row.encrypted_data == envelope(wrapped.dek_id)
 
+    def test_lists_a_stale_row_whatever_its_spacing(self, client, user, wrapped):
+        spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',
+                             'dek_id': str(uuid.uuid4())})
+        row = self.item(user, spaced)
+        assert [i['id'] for i in client.get(STALE_URL).json()['items']] == [str(row.id)]
+
     def test_reads_the_key_id_as_the_browser_does_not_by_its_spacing(self, client, user, wrapped):
         spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',
                              'dek_id': str(wrapped.dek_id)}, separators=(', ', ':'))
@@ -353,3 +388,14 @@ class TestStaleItems:
     def test_rejects_too_many_rows_at_once(self, client, wrapped):
         r = client.post(STALE_URL, {'items': [{}] * 51}, format='json')
         assert r.status_code == 400
+
+
+@pytest.mark.django_db
+def test_the_migration_is_not_reversed_after_a_replacement(user, wrapped):
+    from importlib import import_module
+    from django.apps import apps
+    guard = import_module('auth_module.migrations.0027_vault_key_replacement').refuse_after_a_replacement
+    guard(apps, None)  # nothing replaced yet: reversible
+    VaultWrappedDEK.objects.filter(pk=wrapped.pk).update(key_replaced_at=timezone.now())
+    with pytest.raises(RuntimeError, match='cannot be reversed'):
+        guard(apps, None)

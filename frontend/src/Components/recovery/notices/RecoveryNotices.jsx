@@ -40,9 +40,13 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
     setError('');
     setAcknowledging(true);
     try {
-      await ApiService.recoveryNotices.acknowledgeExposure();
+      await ApiService.recoveryNotices.acknowledgeExposure(exposedSince);
       setExposedSince(null);
     } catch (err) {
+      // Support unlocked the account again: show that warning instead.
+      if (err?.response?.status === 409 && err.response.data?.vault_exposed_since) {
+        setExposedSince(err.response.data.vault_exposed_since);
+      }
       const data = ApiService.handleError(err) || {};
       setError(data.error || data.detail || 'Could not save that. Try again.');
     } finally {
