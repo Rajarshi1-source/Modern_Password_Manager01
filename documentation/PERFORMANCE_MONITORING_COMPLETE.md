@@ -651,7 +651,8 @@ for rec in recommendations:
 
 **Solution**:
 ```bash
-pip install pip-audit safety
+pip install pip-audit
+pipx run safety --version  # Safety needs filelock<4, so it stays out of this environment
 ```
 
 ### Frontend Metrics Not Reporting

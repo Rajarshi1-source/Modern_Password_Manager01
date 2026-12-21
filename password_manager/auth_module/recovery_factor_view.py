@@ -149,7 +149,8 @@ class RecoveryFactorListCreateView(APIView):
             with transaction.atomic():
                 # The account first, then the key, as the key replacement does;
                 # setup_recovery takes this lock too, so neither can pass the other.
-                User.objects.select_for_update().get(pk=request.user.pk)
+                # no_key: see lock_sessions.
+                User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
                 if ftype == RecoveryWrappedDEK.FactorType.SOCIAL_MESH:
                     # Guardians' shares rebuild the seed that opens the active
                     # factor, so replacing it alone would leave them opening

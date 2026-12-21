@@ -17,6 +17,7 @@ import subprocess
 import json
 import re
 from packaging import version as pkg_version
+from packaging.utils import canonicalize_name
 from shared.models import DependencyVersion
 import logging
 
@@ -61,6 +62,9 @@ class Command(BaseCommand):
         self.stdout.write('Running pip-audit...')
         
         vulnerabilities = []
+        # Packages the scan assessed, by canonical name; None when that is
+        # unknown (safety), so save_results clears no earlier finding.
+        self.audited = None
         
         try:
             # Try pip-audit first (recommended)
@@ -75,12 +79,15 @@ class Command(BaseCommand):
             # run; only the first prints a report.
             if result.returncode in (0, 1) and result.stdout.strip():
                 data = json.loads(result.stdout)
+                # A skipped package (not on PyPI, say) was not assessed.
+                audited = {canonicalize_name(dep['name']) for dep in data['dependencies']
+                           if not dep.get('skip_reason')}
                 
                 for dep in data['dependencies']:
                     for vuln in dep.get('vulns', []):
                         description = vuln.get('description') or 'No description'
                         vulnerabilities.append({
-                            'package': dep['name'],
+                            'package': canonicalize_name(dep['name']),
                             'current_version': dep['version'],
                             'vulnerability_id': vuln.get('id', 'Unknown'),
                             'description': description,
@@ -88,6 +95,7 @@ class Command(BaseCommand):
                             'severity': self._determine_severity(description)
                         })
                 
+                self.audited = audited
                 self.stdout.write(self.style.SUCCESS(f'✅ Found {len(vulnerabilities)} vulnerabilities with pip-audit'))
             else:
                 self.stdout.write(self.style.WARNING(f'⚠ pip-audit failed, trying safety... {result.stderr[-500:]}'))
@@ -120,7 +128,7 @@ class Command(BaseCommand):
                 
                 for vuln in data:
                     vulnerabilities.append({
-                        'package': vuln[0],
+                        'package': canonicalize_name(vuln[0]),
                         'current_version': vuln[2],
                         'vulnerability_id': vuln[3],
                         'description': vuln[4],
@@ -150,6 +158,8 @@ class Command(BaseCommand):
         self.stdout.write('Checking for outdated packages...')
         
         outdated = []
+        # Only a completed check may clear an earlier "update available".
+        self.outdated_checked = False
         
         try:
             result = subprocess.run(
@@ -164,7 +174,7 @@ class Command(BaseCommand):
                 
                 for package in data:
                     outdated.append({
-                        'package': package['name'],
+                        'package': canonicalize_name(package['name']),
                         'current_version': package['version'],
                         'latest_version': package['latest_version'],
                         'update_type': self._determine_update_type(
@@ -173,6 +183,7 @@ class Command(BaseCommand):
                         )
                     })
                 
+                self.outdated_checked = True
                 self.stdout.write(self.style.SUCCESS(f'✅ Found {len(outdated)} outdated packages'))
         
         except Exception as e:
@@ -247,10 +258,15 @@ class Command(BaseCommand):
         python = DependencyVersion.objects.filter(ecosystem='python')
 
         with transaction.atomic():
-            # The scan covers every package, so one it no longer reports is clean.
-            python.filter(has_vulnerabilities=True).exclude(name__in=found).update(
-                has_vulnerabilities=False, vulnerability_count=0,
-                vulnerability_details=None, last_checked=now)
+            # A package the scan assessed and no longer reports is clean.
+            if self.audited is not None:
+                python.filter(has_vulnerabilities=True, name__in=self.audited - found.keys()).update(
+                    has_vulnerabilities=False, vulnerability_count=0,
+                    vulnerability_details=None, last_checked=now)
+            if self.outdated_checked:
+                python.filter(update_available=True).exclude(
+                    name__in=[pkg['package'] for pkg in outdated]).update(
+                    update_available=False, latest_version=None, last_checked=now)
             for name, vulns in found.items():
                 DependencyVersion.objects.update_or_create(
                     name=name, ecosystem='python',

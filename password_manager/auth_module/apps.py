@@ -13,3 +13,10 @@ class AuthModuleConfig(AppConfig):
 
         post_save.connect(clear_stale_lock, sender=get_user_model(),
                           dispatch_uid='auth_module.clear_stale_lock')
+        try:
+            from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+        except (ImportError, RuntimeError):  # blacklist app not installed
+            return
+        from .login_verifier import wait_for_revocation_cutoff
+        post_save.connect(wait_for_revocation_cutoff, sender=OutstandingToken,
+                          dispatch_uid='auth_module.wait_for_revocation_cutoff')

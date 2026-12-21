@@ -24,6 +24,7 @@ and, if it matches, replaces it with the verifier; from then on
 import base64
 import binascii
 import logging
+import time
 from datetime import timedelta
 
 from django.contrib.auth.password_validation import validate_password
@@ -132,9 +133,31 @@ def lock_sessions(user_id):
     write its replacement token after the revocation's scan, and that token
     would outlive the reset. A refresh takes this lock and then re-checks
     the presented token against the blacklist. Must run inside
-    ``transaction.atomic()`` (SQLite ignores the lock)."""
+    ``transaction.atomic()`` (SQLite ignores the lock).
+
+    FOR NO KEY UPDATE, not FOR UPDATE: inserting a row that references the
+    account (an audit entry, say) takes FOR KEY SHARE on it, so a full lock
+    held while waiting on such a request's rows would deadlock with it."""
     from django.contrib.auth import get_user_model
-    get_user_model().objects.select_for_update().filter(pk=user_id).exists()
+    get_user_model().objects.select_for_update(no_key=True).filter(pk=user_id).exists()
+
+
+def wait_for_revocation_cutoff(sender, instance, created=False, raw=False, **kwargs):
+    """post_save on OutstandingToken, which each sign-in writes before it
+    issues the access token: ``revoke_sessions(same_second=True)`` refuses
+    access tokens issued before the start of the next second, so a sign-in
+    inside that second waits for it rather than get a token already refused."""
+    from .models import LoginVerifierState
+    if not created or raw or instance.user_id is None:
+        return
+    cutoff = (
+        LoginVerifierState.objects.filter(user_id=instance.user_id)
+        .values_list('sessions_revoked_at', flat=True).first()
+    )
+    if cutoff is not None:
+        delay = (cutoff - timezone.now()).total_seconds()
+        if 0 < delay <= 1:
+            time.sleep(delay)
 
 
 def access_token_revoked(user, token):

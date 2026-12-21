@@ -12,7 +12,7 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
-from rest_framework_simplejwt.tokens import AccessToken
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from auth_module.login_verifier import access_token_revoked
 from auth_module.models import LoginVerifierState
@@ -164,6 +164,11 @@ class TestReplaceKey:
         assert access_token_revoked(user, token)
         token['iat'] += 1
         assert not access_token_revoked(user, token)
+
+    def test_a_sign_in_in_that_second_waits_for_a_usable_token(self, client, user, wrapped, exposed):
+        assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        access = RefreshToken.for_user(user).access_token
+        assert not access_token_revoked(user, access)
 
     def test_needs_the_current_dek_id(self, client, wrapped, exposed):
         r = client.post(REPLACE_URL, body(wrapped, dek_id=str(uuid.uuid4())), format='json')

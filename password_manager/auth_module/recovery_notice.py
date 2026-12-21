@@ -91,16 +91,24 @@ def _cancel_effect(event):
 
 
 def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
-                  recovery_factor_id=None):
+                  recovery_factor_id=None, occurred_at=None):
     """Record the notice and email the cancel link. Returns the notice, with
     the link on ``notice.cancel_link`` (not stored) for a caller that puts it
-    in an email of its own (``send_email=False``)."""
+    in an email of its own (``send_email=False``).
+
+    ``occurred_at`` is when the event happened, for a notice written later. If
+    support has unlocked the account since, the link is spent from the start:
+    the unlock ended every older link, and this one is older too."""
     from .models import RecoveryNotice
+    from .quantum_recovery_models import RecoveryAuditLog
 
     token = secrets.token_urlsafe(32)
     now = timezone.now()
+    superseded = occurred_at is not None and RecoveryAuditLog.objects.filter(
+        user=user, event_type='account_unlocked', timestamp__gt=occurred_at).exists()
     notice = RecoveryNotice.objects.create(
-        user=user, event=event, created_at=now, cancel_until=now + CANCEL_WINDOW,
+        user=user, event=event, created_at=now,
+        cancel_until=now if superseded else now + CANCEL_WINDOW,
         cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
         user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
     )
@@ -116,6 +124,11 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
         f"If this was NOT you, open this link within {hours} hours: {link}\n"
         f"Following it, {_cancel_effect(event)}."
     )
+    if superseded:
+        body = (
+            f"{_DESCRIPTIONS[event]} on your account before support restored it.\n\n"
+            "If this was NOT you, contact support."
+        )
     if event == 'account_unlocked':
         body += ('\n\nWhoever caused the lock may have read your vault. After you sign in, '
                  'enroll a new recovery factor and change the passwords stored in it.')
@@ -143,8 +156,9 @@ def notify(user, event, request=None, recovery_factor_id=None):
         from shared.client_ip import get_client_ip
         ip = get_client_ip(request)
         ua = request.META.get('HTTP_USER_AGENT', '')
+    occurred_at = timezone.now().isoformat()
     transaction.on_commit(lambda: dispatch(send_recovery_notice, user.pk, event, ip, ua,
-                                           recovery_factor_id))
+                                           recovery_factor_id, occurred_at))
 
 
 def _run_task(task, args):
@@ -351,9 +365,9 @@ def leaves_no_recovery_factor(user):
     """True if the unlock would leave no way back into the vault but the master
     password: the server cannot open it, so only an active factor can. That is
     so if ``factors_to_revoke`` are the last ones, or if a key replacement in the
-    lock's period removed them all."""
-    from .models import RecoveryNotice
-    from .recovery_models_v2 import RecoveryWrappedDEK
+    lock's period removed them all. Read from the key's row, not its notice,
+    which is written after the replacement commits."""
+    from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
 
     revoke = factors_to_revoke(user)
     others = RecoveryWrappedDEK.objects.filter(
@@ -362,8 +376,8 @@ def leaves_no_recovery_factor(user):
     if others.exists() or factors_to_restore(user):
         return False
     _, since = _lock_period(user)
-    return revoke.exists() or (since is not None and RecoveryNotice.objects.filter(
-        user=user, event='vault_key_replaced', created_at__gte=since).exists())
+    return revoke.exists() or (since is not None and VaultWrappedDEK.objects.filter(
+        user=user, key_replaced_at__gte=since).exists())
 
 
 def unlock_locked_account(user, operator, reason):

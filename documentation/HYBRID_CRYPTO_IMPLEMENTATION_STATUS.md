@@ -219,7 +219,7 @@ python manage.py showmigrations vault
 
 **Solution if needed:**
 ```bash
-pip install psutil safety pip-audit
+pip install psutil pip-audit
 ```
 
 ---

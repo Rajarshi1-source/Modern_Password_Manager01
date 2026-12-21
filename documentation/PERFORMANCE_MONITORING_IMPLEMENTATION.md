@@ -270,7 +270,7 @@ python manage.py migrate
 
 ```bash
 # Backend
-pip install psutil scikit-learn safety pip-audit
+pip install psutil scikit-learn pip-audit
 
 # Frontend
 cd frontend

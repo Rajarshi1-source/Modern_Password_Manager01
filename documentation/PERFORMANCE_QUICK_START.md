@@ -6,7 +6,7 @@
 
 ```bash
 cd password_manager
-pip install psutil scikit-learn pandas numpy joblib safety pip-audit
+pip install psutil scikit-learn pandas numpy joblib pip-audit
 ```
 
 ### 2. Run Migrations (1 minute)

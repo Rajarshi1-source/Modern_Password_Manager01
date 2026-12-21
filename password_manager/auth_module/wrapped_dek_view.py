@@ -226,9 +226,9 @@ class VaultKeyReplaceView(APIView):
 
         with transaction.atomic():
             # The account first, then the key: every path that takes both locks
-            # uses this order. Checked on the locked row, since a recovery or a
+            # uses this order. no_key: see lock_sessions. Checked on the locked row, since a recovery or a
             # lock of the account may have committed after this request signed in.
-            user = User.objects.select_for_update().get(pk=request.user.pk)
+            user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
             if not user.is_active or not user.check_password(login_verifier):
                 return Response({'error': 'Incorrect master password.'}, status=403)
             row = VaultWrappedDEK.objects.select_for_update().filter(user=user).first()

@@ -884,15 +884,35 @@ class UnlockLockedAccountTests(TestCase):
 
     def test_unlocking_after_a_key_replacement_needs_a_decision(self):
         # The replacement removed every factor, so support has none to restore.
+        # Its own notice may not exist yet: the key's row says so already.
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
         from auth_module.recovery_notice import cancel_from_notice, create_notice
         self._vault()
-        link = create_notice(self.user, 'vault_key_replaced').cancel_link
-        self.assertIn('Support cannot undo the replacement', mail.outbox[-1].body)
+        link = create_notice(self.user, 'reset_completed').cancel_link
+        VaultWrappedDEK.objects.filter(user=self.user).update(key_replaced_at=timezone.now())
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
         with self.assertRaises(CommandError):
             self._unlock()
         self._factor('recovery_key')  # enrolled before the period: a way back
         self._unlock()
+        self.assertTrue(self.user.is_active)
+
+    def test_the_replacement_email_says_what_a_lock_cannot_undo(self):
+        from auth_module.recovery_notice import create_notice
+        create_notice(self.user, 'vault_key_replaced')
+        self.assertIn('Support cannot undo the replacement', mail.outbox[-1].body)
+
+    def test_a_notice_written_after_an_unlock_cannot_lock_the_account(self):
+        # Queued before support's unlock, written after it: the unlock ended
+        # every older link, and this one is older too.
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        happened = timezone.now()
+        self._lock()
+        self._unlock()
+        link = create_notice(self.user, 'vault_key_replaced', occurred_at=happened).cancel_link
+        self.assertNotIn(link, mail.outbox[-1].body)
+        self.assertFalse(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        self.user.refresh_from_db()
         self.assertTrue(self.user.is_active)
 
     def test_unlock_restores_the_account_without_the_lockers_credentials(self):

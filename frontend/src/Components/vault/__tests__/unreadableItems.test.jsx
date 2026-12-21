@@ -17,7 +17,6 @@ vi.mock('../../../services/vaultEnvelope', () => ({ decryptEnvelope: vi.fn() }))
 vi.mock('../VaultItemCard', () => ({
   default: ({ item, onEdit }) => <button type="button" onClick={() => onEdit(item)}>edit</button>,
 }));
-vi.mock('../../forms/PasswordItemForm', () => ({ default: () => <div data-testid="editor" /> }));
 
 describe('editing', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -36,12 +35,12 @@ describe('editing', () => {
   it.each([['_staleDek'], ['_legacyPlaintext']])('refuses a synced item that is only a %s marker', async (marker) => {
     open({ [marker]: true });
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(screen.queryByTestId('editor')).toBeNull();
+    expect(document.querySelector('input[name="name"]')).toBeNull();
   });
 
-  it('opens a readable item', async () => {
-    open({ name: 'Bank' });
-    expect(await screen.findByTestId('editor')).toBeTruthy();
+  it('opens a readable item in the editor', async () => {
+    open({ name: 'Bank', username: 'u', password: 'p' });
+    expect(await screen.findByDisplayValue('Bank')).toBeTruthy();
   });
 });
 
