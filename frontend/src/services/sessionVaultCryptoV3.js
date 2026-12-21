@@ -77,6 +77,9 @@ let sessionWrappedBlob = null;
 // a password change nor a recovery can lose them. Opened on first need.
 let sessionRetiredKeys = [];
 let retiredKeyCache = new Map();
+// Moves on whenever a session key is installed or cleared, so work started for
+// one session can tell that another has taken its place.
+let sessionGeneration = 0;
 
 // ─── Encoding helpers ───────────────────────────────────────────────
 const toB64 = (b) => {
@@ -283,6 +286,7 @@ export async function enrollWithMasterPassword(masterPassword) {
   sessionWrappedBlob = blob;
   sessionRetiredKeys = [];
   retiredKeyCache = new Map();
+  sessionGeneration += 1;
   return { dekId: sessionDEKId };
 }
 
@@ -296,6 +300,7 @@ export async function unlockWithMasterPassword(masterPassword) {
   sessionWrappedBlob = data.blob;
   sessionRetiredKeys = Array.isArray(data.retired_keys) ? data.retired_keys : [];
   retiredKeyCache = new Map();
+  sessionGeneration += 1;
   return { dekId: sessionDEKId };
 }
 
@@ -330,6 +335,7 @@ export async function changeMasterPassword(oldPassword, newPassword) {
  */
 export async function replaceVaultKey(masterPassword, username) {
   if (!sessionDEK || !sessionWrappedBlob) throw new Error('Vault is locked.');
+  const generation = sessionGeneration;
   const oldDekX = await unwrapDEK(sessionWrappedBlob, masterPassword, { extractable: true });
   const oldDekId = sessionDEKId;
   const newDek = await window.crypto.subtle.generateKey(
@@ -369,13 +375,17 @@ export async function replaceVaultKey(masterPassword, username) {
     if (err?.code !== 'ECONNABORTED' && err?.code !== 'ETIMEDOUT') throw err;
     // The server may have replaced the key and ended this session: do not keep
     // sealing items under a key that may be retired, and do not retry from here.
-    clearSessionKey();
+    // A session signed in since is not this one's to end.
+    if (generation === sessionGeneration) clearSessionKey();
     throw new Error('No answer from the server in time. The vault key may already have been '
       + 'replaced, so do not try again from here: sign out and sign in again to see which.');
   }
   // This session has ended on the server, and holds a key that is now replaced.
-  clearSessionKey();
-  return { dekId: data.dek_id };
+  // `current` is false if another session was signed in meanwhile: that one
+  // stays, and so do its tokens.
+  const current = generation === sessionGeneration;
+  if (current) clearSessionKey();
+  return { dekId: data.dek_id, current };
 }
 
 // ─── Public API: recovery factor enroll / use ─────────────────────
@@ -444,6 +454,7 @@ export async function unlockWithRecoveryFactor(blob, secret, dekId) {
   sessionDEKId = dekId;
   sessionRetiredKeys = [];
   retiredKeyCache = new Map();
+  sessionGeneration += 1;
   return sessionDEK;
 }
 
@@ -560,6 +571,7 @@ export async function rewrapMasterPasswordFromRecovery({
   sessionDEKId = dekId;
   sessionRetiredKeys = [];
   retiredKeyCache = new Map();
+  sessionGeneration += 1;
   // Same reasoning as `changeMasterPassword`: `newPassword` is now the
   // master password in force, so the cache must describe it, not the
   // pre-recovery one.
@@ -585,6 +597,7 @@ export const clearSessionKey = () => {
   sessionWrappedBlob = null;
   sessionRetiredKeys = [];
   retiredKeyCache = new Map();
+  sessionGeneration += 1;
 };
 
 /**

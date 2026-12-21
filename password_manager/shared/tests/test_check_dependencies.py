@@ -109,6 +109,17 @@ class SaveResultsTests(TestCase):
         self.save({'dependencies': [{'name': 'safe-pkg', 'version': '1.0', 'vulns': []}]})
         self.assertGreater(DependencyVersion.objects.get(name='safe-pkg').last_checked, old)
 
+    def test_an_uninstalled_package_is_forgotten(self):
+        self.save(REPORT)
+        left = {'dependencies': [
+            {'name': 'safe-pkg', 'version': '1.0', 'vulns': []},
+            {'name': 'skipped-pkg', 'skip_reason': 'not on PyPI'},
+        ]}
+        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
+                cmd, 0, json.dumps(left) if cmd[0] == 'pip-audit' else '[]', '')):
+            call_command('check_dependencies', '--save', stdout=StringIO())
+        self.assertFalse(DependencyVersion.objects.filter(name='bad-pkg').exists())
+
     def test_a_skipped_package_keeps_its_finding(self):
         self.save(REPORT)
         self.save({'dependencies': [{'name': 'Bad_Pkg', 'skip_reason': 'not on PyPI'}]})

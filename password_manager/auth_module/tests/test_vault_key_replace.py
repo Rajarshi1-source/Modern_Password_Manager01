@@ -16,6 +16,7 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from auth_module.login_verifier import access_token_revoked, revoke_sessions
 from auth_module.models import LoginVerifierState
+from auth_module.quantum_recovery_models import RecoveryAuditLog
 from auth_module.recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
 from auth_module.recovery_notice import acknowledge_exposure, create_notice
 from auth_module.time_locked_models import TimeLockedRecovery
@@ -62,6 +63,8 @@ def wrapped(user):
 
 @pytest.fixture
 def exposed(user):
+    # What support's unlock writes: its audit entry, then (later) its notice.
+    RecoveryAuditLog.objects.create(user=user, event_type='account_unlocked', event_data={})
     return create_notice(user, 'account_unlocked', send_email=False)
 
 
@@ -126,6 +129,24 @@ class TestReplaceKey:
     def test_refused_after_the_warning_is_acknowledged(self, client, user, wrapped, exposed):
         acknowledge_exposure(user)
         assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 403
+
+    def test_a_notice_delivered_again_does_not_reopen_it(self, client, user, wrapped, exposed):
+        # A worker that wrote the notice and died before acknowledging its job
+        # writes it again: the unlock it reports is still the same one.
+        assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        acknowledge_exposure(user)
+        create_notice(user, 'account_unlocked', send_email=False)
+        wrapped.refresh_from_db()
+        cache.clear()
+        assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 403
+
+    def test_the_unlock_opens_it_even_if_its_notice_never_comes(self, client, user, wrapped):
+        from auth_module.recovery_notice import unacknowledged_exposure
+        RecoveryAuditLog.objects.create(user=user, event_type='account_unlocked', event_data={})
+        assert unacknowledged_exposure(user) is not None
+        assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        acknowledge_exposure(user)  # with no notice to mark, it records one
+        assert unacknowledged_exposure(user) is None
 
     def test_refused_twice_for_one_exposure(self, client, wrapped, exposed):
         assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
@@ -269,6 +290,19 @@ class TestStaleItems:
         assert r.json() == {'rewritten': 0}
         row.refresh_from_db()
         assert row.encrypted_data == envelope(wrapped.dek_id)
+
+    def test_reads_the_key_id_as_the_browser_does_not_by_its_spacing(self, client, user, wrapped):
+        spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',
+                             'dek_id': str(wrapped.dek_id)}, separators=(', ', ':'))
+        row = self.item(user, spaced)
+        assert client.get(STALE_URL).json()['items'] == []
+        r = client.post(STALE_URL, {'items': [{
+            'id': str(row.id), 'updated_at': row.updated_at.isoformat(),
+            'encrypted_data': envelope(wrapped.dek_id),
+        }]}, format='json')
+        assert r.json() == {'rewritten': 0}
+        row.refresh_from_db()
+        assert row.encrypted_data == spaced
 
     def test_leaves_a_row_edited_since_it_was_read(self, client, user, wrapped):
         row = self.item(user, envelope(uuid.uuid4()))

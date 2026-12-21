@@ -20,8 +20,9 @@ export default function ReplaceVaultKey({ username, disabled = false, onBusyChan
     onBusyChange?.(true);
     setError('');
     try {
-      await replaceVaultKey(password, username);
-      await onReplaced?.();
+      const { current } = await replaceVaultKey(password, username);
+      // Not when the tab has signed in again meanwhile: signing out is for the session that asked.
+      if (current !== false) await onReplaced?.();
     } catch (err) {
       // A failure in the browser carries its own message; a server one is in the response.
       const data = err?.response ? ApiService.handleError(err) || {} : {};

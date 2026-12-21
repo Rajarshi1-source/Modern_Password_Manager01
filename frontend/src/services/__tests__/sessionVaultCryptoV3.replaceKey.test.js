@@ -153,6 +153,18 @@ describe('replaceVaultKey', () => {
     expect(v3.hasSessionKey()).toBe(false);
   });
 
+  it('leaves a session signed in meanwhile alone', async () => {
+    let answer;
+    vi.mocked(axios.post).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const pending = v3.replaceVaultKey(PASSWORD, USERNAME);
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalled());
+    v3.clearSessionKey(); // signed out...
+    await signIn(); // ...and in again
+    answer({ data: { dek_id: SECOND_ID } });
+    await expect(pending).resolves.toEqual({ dekId: SECOND_ID, current: false });
+    expect(v3.hasSessionKey()).toBe(true);
+  });
+
   it('refuses on a locked vault', async () => {
     v3.clearSessionKey();
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('Vault is locked.');

@@ -145,7 +145,7 @@ export async function encryptEnvelope(data) {
  *
  * @param {string} masterPassword
  * @param {string} username
- * @returns {Promise<{dekId: string}>}
+ * @returns {Promise<{dekId: string, current: boolean}>}
  */
 export async function replaceVaultKey(masterPassword, username) {
   if (sessionVaultCrypto.isDecoySession()) {

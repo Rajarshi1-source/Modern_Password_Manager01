@@ -100,6 +100,13 @@ def _item_envelope(encrypted_data):
     return parsed
 
 
+def _sealed_under_another_key(encrypted_data, dek_id):
+    """True for a v3 envelope whose key is not ``dek_id``, read the way the
+    browser reads it (parsed, not by its JSON text)."""
+    envelope = _item_envelope(encrypted_data)
+    return envelope is not None and str(envelope.get('dek_id')).lower() != str(dek_id)
+
+
 _client_ip = get_client_ip
 
 
@@ -317,7 +324,7 @@ class VaultStaleItemsView(APIView):
                     'encrypted_data': item.encrypted_data,
                     'updated_at': item.updated_at.isoformat(),
                 }
-                for item in page if _item_envelope(item.encrypted_data) is not None
+                for item in page if _sealed_under_another_key(item.encrypted_data, row.dek_id)
             ],
             # By page, not by what is left: a row the browser cannot read stays
             # stale, and must not bring it back to the same page for ever.
@@ -352,17 +359,18 @@ class VaultStaleItemsView(APIView):
             # Only forward: a stale device must not move a row back under an old key.
             if dek_ids - {str(row.dek_id)}:
                 return Response({'error': 'invalid items'}, status=400)
-            # Only rows the GET lists: one already under the current key is an
-            # ordinary edit, which must go through the vault API and its sync.
-            stale = (
-                EncryptedVaultItem.objects
-                .filter(user=request.user, encrypted_data__contains=f'"v":"{ITEM_VERSION}"')
-                .exclude(encrypted_data__contains=f'"dek_id":"{row.dek_id}"')
-            )
+            # Only rows still under another key, as the GET lists them: one
+            # already under the current key is an ordinary edit, which must go
+            # through the vault API and its sync. Written only over the exact
+            # ciphertext checked here.
             for item_id, updated_at, encrypted_data in parsed:
-                rewritten += stale.filter(
-                    id=item_id, updated_at=updated_at,
-                ).update(encrypted_data=encrypted_data)
+                mine = EncryptedVaultItem.objects.filter(
+                    id=item_id, user=request.user, updated_at=updated_at)
+                stored = mine.values_list('encrypted_data', flat=True).first()
+                if stored is None or not _sealed_under_another_key(stored, row.dek_id):
+                    continue
+                rewritten += mine.filter(encrypted_data=stored).update(
+                    encrypted_data=encrypted_data)
         return Response({'rewritten': rewritten})
 
 

@@ -50,8 +50,11 @@ print(json.dumps({
 const openExposureWarning = (email) => django(`
 import json
 from django.contrib.auth.models import User
+from auth_module.quantum_recovery_models import RecoveryAuditLog
 from auth_module.recovery_notice import create_notice
-create_notice(User.objects.get(username=${JSON.stringify(email)}), 'account_unlocked', send_email=False)
+u = User.objects.get(username=${JSON.stringify(email)})
+RecoveryAuditLog.objects.create(user=u, event_type='account_unlocked', event_data={})
+create_notice(u, 'account_unlocked', send_email=False)
 print(json.dumps(True))
 `);
 

@@ -116,9 +116,6 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
         notice = RecoveryNotice.objects.create(
             user=user, event=event, created_at=now,
             cancel_until=now if superseded else now + CANCEL_WINDOW,
-            # A later unlock's own notice carries the warning (and with it the
-            # one key replacement it allows); this one must not reopen it.
-            exposure_acknowledged_at=now if superseded and event == 'account_unlocked' else None,
             cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
             user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
         )
@@ -472,20 +469,44 @@ def unacknowledged_exposure(user):
     """When support last unlocked the account, if the owner has not said they
     have dealt with what follows from it. Whoever caused the lock may have read
     the vault, and the server cannot tell or undo that: it can only keep saying
-    so until the owner has changed the stored passwords. Holds no vault data."""
-    from .models import RecoveryNotice
+    so until the owner has changed the stored passwords. Holds no vault data.
 
-    return RecoveryNotice.objects.filter(
-        user=user, event='account_unlocked', exposure_acknowledged_at__isnull=True,
-    ).values_list('created_at', flat=True).first()
+    Read from the unlock's audit entry, written in the unlock's own transaction,
+    not from its notice, which a worker writes later: a notice that never comes,
+    or comes twice, must neither hide the warning nor open it again (it also
+    gates the one key replacement an unlock allows)."""
+    from .models import RecoveryNotice
+    from .quantum_recovery_models import RecoveryAuditLog
+
+    unlocked_at = RecoveryAuditLog.objects.filter(
+        user=user, event_type='account_unlocked',
+    ).order_by('-timestamp').values_list('timestamp', flat=True).first()
+    if unlocked_at is None:
+        return None
+    acknowledged = RecoveryNotice.objects.filter(
+        user=user, event='account_unlocked', created_at__gte=unlocked_at,
+        exposure_acknowledged_at__isnull=False,
+    ).exists()
+    return None if acknowledged else unlocked_at
 
 
 def acknowledge_exposure(user):
     from .models import RecoveryNotice
 
-    RecoveryNotice.objects.filter(
-        user=user, event='account_unlocked', exposure_acknowledged_at__isnull=True,
-    ).update(exposure_acknowledged_at=timezone.now())
+    unlocked_at = unacknowledged_exposure(user)
+    if unlocked_at is None:
+        return
+    now = timezone.now()
+    if not RecoveryNotice.objects.filter(
+            user=user, event='account_unlocked', created_at__gte=unlocked_at,
+    ).update(exposure_acknowledged_at=now):
+        # The unlock's notice was never written: record the unlock here, with
+        # the acknowledgement and no live link.
+        RecoveryNotice.objects.create(
+            user=user, event='account_unlocked', created_at=now, cancel_until=now,
+            cancel_token_hash=_token_hash(secrets.token_urlsafe(32)),
+            exposure_acknowledged_at=now,
+        )
 
 
 def _lock_account(user):
