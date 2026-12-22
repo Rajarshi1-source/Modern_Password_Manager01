@@ -46,7 +46,11 @@ def _b64(raw):
 def _run_tasks_in_process(test):
     for task in (send_password_reset_email, send_recovery_notice, notify_passkey_recovery_started,
                  start_guardian_recovery):
-        patcher = patch.object(task, 'delay', side_effect=lambda *a, _t=task: _t.apply(args=a))
+        # delay() goes through apply_async too.
+        patcher = patch.object(
+            task, 'apply_async',
+            side_effect=lambda args=None, kwargs=None, headers=None, _t=task, **_: _t.apply(
+                args=args, kwargs=kwargs, headers=headers))
         patcher.start()
         test.addCleanup(patcher.stop)
 
@@ -488,7 +492,7 @@ class NoticeCancelRaceTests(TestCase):
 
     def test_a_broker_outage_neither_breaks_a_recovery_nor_loses_the_notice(self):
         from auth_module.recovery_notice import notify
-        with patch.object(send_recovery_notice, 'delay', side_effect=OSError('broker down')), \
+        with patch.object(send_recovery_notice, 'apply_async', side_effect=OSError('broker down')), \
                 patch('auth_module.recovery_notice._fallback_pool') as pool, \
                 self.captureOnCommitCallbacks(execute=True):
             notify(self.user, 'reset_completed')
@@ -506,6 +510,59 @@ class NoticeCancelRaceTests(TestCase):
                 patch('auth_module.recovery_notice._fallback_pool'):
             self.assertEqual(self.anon.post('/api/auth/passkey-recovery/initiate/', {
                 'username_or_email': 'owner'}, format='json').status_code, 200)
+
+
+class NoticeMessageTests(TestCase):
+    """What a notice's queued message holds, on both sides of a rollout."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('owner', 'owner@example.com', VERIFIER)
+
+    def test_a_worker_from_before_the_event_time_can_run_it(self):
+        import inspect
+
+        from auth_module.recovery_notice import notify
+
+        def previous_release(user_id, event, ip_address=None, user_agent='',
+                             recovery_factor_id=None):
+            pass
+
+        with patch.object(send_recovery_notice, 'apply_async') as queued, \
+                self.captureOnCommitCallbacks(execute=True):
+            notify(self.user, 'reset_completed')
+        inspect.signature(previous_release).bind(*queued.call_args.kwargs['args'])
+        self.assertIn('occurred_at', queued.call_args.kwargs['headers'])
+
+    def test_a_job_the_previous_release_queued_still_runs(self):
+        send_recovery_notice.apply(args=(self.user.pk, 'reset_completed', None, '', None))
+        RecoveryNotice.objects.get(user=self.user, event='reset_completed')
+
+    def test_the_event_time_reaches_the_notice(self):
+        from auth_module.quantum_recovery_models import RecoveryAuditLog
+        from auth_module.recovery_notice import notify
+        with self.captureOnCommitCallbacks() as queued:
+            notify(self.user, 'reset_completed')
+        RecoveryAuditLog.objects.create(user=self.user, event_type='account_unlocked', event_data={})
+        for run_on in ('queue', 'fallback'):
+            with self.subTest(run_on):
+                RecoveryNotice.objects.all().delete()
+                self._deliver(queued[0], run_on)
+                notice = RecoveryNotice.objects.get(user=self.user)
+                self.assertEqual(notice.cancel_until, notice.created_at)  # superseded
+
+    def _deliver(self, callback, run_on):
+        if run_on == 'queue':
+            with patch.object(send_recovery_notice, 'apply_async',
+                              side_effect=lambda args, headers: send_recovery_notice.apply(
+                                  args=args, headers=headers)):
+                callback()
+            return
+        with patch.object(send_recovery_notice, 'apply_async', side_effect=OSError('down')), \
+                patch('auth_module.recovery_notice._fallback_pool') as pool:
+            callback()
+        with patch('auth_module.recovery_notice.connections.close_all'):
+            run, *args = pool.submit.call_args.args
+            run(*args)
 
 
 class ConcurrencyAndInputTests(TestCase):

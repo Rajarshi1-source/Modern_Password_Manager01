@@ -5,6 +5,7 @@
 ### Setup (First Time)
 ```bash
 # Install dependencies
+pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r ml_dark_web/requirements_ml_darkweb.txt
 
 # Run migrations

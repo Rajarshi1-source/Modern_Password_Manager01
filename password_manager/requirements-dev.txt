@@ -12,6 +12,7 @@ factory-boy>=3.3.0
 # Security Audits
 pip-audit>=2.10.0
 # `safety` requires filelock<4 (requirements.txt needs >=4.3.0), so it gets its own environment:
+# `pip uninstall -y safety` here first (pip leaves an older one in place), then
 # `pipx install "safety==2.3.5"`. check_dependencies falls back to it and feeds it this one's packages.
 
 # Profiling & Debugging

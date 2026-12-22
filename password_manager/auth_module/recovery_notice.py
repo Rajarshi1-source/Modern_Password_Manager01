@@ -163,21 +163,23 @@ def notify(user, event, request=None, recovery_factor_id=None):
         from shared.client_ip import get_client_ip
         ip = get_client_ip(request)
         ua = request.META.get('HTTP_USER_AGENT', '')
-    occurred_at = timezone.now().isoformat()
+    # A header, not an argument: during a rollout a worker from before it ignores a
+    # header, but refuses an argument it does not know, and the notice would be lost.
+    headers = {'occurred_at': timezone.now().isoformat()}
     transaction.on_commit(lambda: dispatch(send_recovery_notice, user.pk, event, ip, ua,
-                                           recovery_factor_id, occurred_at))
+                                           recovery_factor_id, headers=headers))
 
 
-def _run_task(task, args):
+def _run_task(task, args, headers):
     try:
-        task.apply(args=args)
+        task.apply(args=args, headers=headers)
     except Exception:
         logger.exception('Recovery notice %s failed', task.name)
     finally:
         connections.close_all()
 
 
-def dispatch(task, *args):
+def dispatch(task, *args, headers=None):
     """Queue ``task``; if the broker is down, run it in this process.
 
     Runs after the recovery or reset has committed, so a failure here must
@@ -191,11 +193,14 @@ def dispatch(task, *args):
     (a shutdown refuses new work), for a caller whose answer promises it runs.
     """
     try:
-        task.delay(*args)
+        if headers:
+            task.apply_async(args=args, headers=headers)
+        else:
+            task.delay(*args)
     except Exception:
         logger.exception('Could not queue %s; running it in-process', task.name)
         try:
-            _fallback_pool.submit(_run_task, task, args)
+            _fallback_pool.submit(_run_task, task, args, headers)
         except Exception:
             logger.exception('Recovery notice %s failed', task.name)
             return False

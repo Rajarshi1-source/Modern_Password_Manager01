@@ -17,6 +17,8 @@ echo.
 
 REM Install dependencies
 echo Installing Python dependencies...
+REM An older environment may hold Safety, which needs filelock below 4
+pip uninstall -y safety
 pip install -r password_manager\ml_dark_web\requirements_ml_darkweb.txt
 if errorlevel 1 (
     echo X Error installing dependencies

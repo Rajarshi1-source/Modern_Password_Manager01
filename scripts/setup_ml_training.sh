@@ -14,6 +14,8 @@ echo ""
 
 # Install dependencies
 echo "Installing Python dependencies..."
+# An older environment may hold Safety, which needs filelock<4
+pip uninstall -y safety
 pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt
 if [ $? -eq 0 ]; then
     echo "✓ Dependencies installed"
