@@ -9,7 +9,7 @@ import { replaceVaultKey } from '../../../services/vaultEnvelope';
  * signs this tab out: the server has already ended every session.
  */
 export default function ReplaceVaultKey({
-  username, exposedSince, disabled = false, onBusyChange, onReplaced,
+  username, exposedSince, disabled = false, onBusyChange, onReplaced, onNewerExposure,
 }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,6 +26,10 @@ export default function ReplaceVaultKey({
       // Not when the tab has signed in again meanwhile: signing out is for the session that asked.
       if (current !== false) await onReplaced?.();
     } catch (err) {
+      // Support unlocked the account again: the next try has to answer that warning.
+      if (err?.response?.status === 409 && err.response.data?.vault_exposed_since) {
+        onNewerExposure?.(err.response.data.vault_exposed_since);
+      }
       // A failure in the browser carries its own message; a server one is in the response.
       const data = err?.response ? ApiService.handleError(err) || {} : {};
       setError(data.error || data.detail || err?.message || 'Could not replace the vault key.');

@@ -131,6 +131,23 @@ describe('RecoveryNotices', () => {
     expect(screen.getByTestId('vault-exposure-password').value).toBe('');
   });
 
+  it('retries for the newer unlock the server reported', async () => {
+    list({ vault_key_replaced_at: null });
+    const newer = '2026-11-05T10:00:00Z';
+    const err = new Error('Request failed');
+    err.response = { status: 409, data: { vault_exposed_since: newer } };
+    replaceVaultKey.mockRejectedValueOnce(err).mockResolvedValueOnce({ dekId: 'new' });
+    ApiService.handleError.mockReturnValue({ error: 'Support unlocked your account again.' });
+    render(<RecoveryNotices />);
+    await screen.findByTestId('replace-vault-key');
+    submit();
+    expect((await screen.findByRole('alert')).textContent).toContain('unlocked your account again');
+    expect(screen.getByTestId('vault-exposure-warning').textContent)
+      .toContain(new Date(newer).toLocaleString());
+    submit();
+    await waitFor(() => expect(replaceVaultKey).toHaveBeenLastCalledWith('pw', 'alice', newer));
+  });
+
   it('says it is done once replaced for this exposure', async () => {
     list({ vault_key_replaced_at: '2026-11-02T10:00:00Z' });
     render(<RecoveryNotices />);

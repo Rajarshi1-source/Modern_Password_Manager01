@@ -248,6 +248,8 @@ def _lock_period(user):
     """For the account's lock: the factors vault recoveries used while its
     notice was open, and when the first recovery or reset of that period began.
     (None, None) if a notice's cancel did not lock it."""
+    from django.db.models import F
+
     from .models import RecoveryNotice
 
     locked = RecoveryNotice.objects.filter(user=user, locked_account=True).order_by('created_at').first()
@@ -257,12 +259,16 @@ def _lock_period(user):
     period = RecoveryNotice.objects.filter(
         user=user, event__in=COMPLETED_EVENTS, created_at__gte=opened,
     )
-    first = period.order_by('created_at').values_list('created_at', flat=True).first()
+    # Not a notice written after the unlock that superseded it (create_notice spends
+    # its link at once): its event is older than its date, and that unlock settled it.
+    # A factor it says a recovery used still counts below.
+    current = period.filter(cancel_until__gt=F('created_at'))
+    first = current.order_by('created_at').values_list('created_at', flat=True).first()
     since = first - NOTICE_LAG
     # Support's unlock records its own time too (its audit entry, written with it).
     # If that unlock is in the period, whoever got it may have replaced the key and
     # enrolled a factor long before its notice was written, however late that was.
-    if period.filter(event='account_unlocked').exists():
+    if current.filter(event='account_unlocked').exists():
         from .quantum_recovery_models import RecoveryAuditLog
         unlocked = RecoveryAuditLog.objects.filter(
             user=user, event_type='account_unlocked',
@@ -277,7 +283,7 @@ def _lock_period(user):
     replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
         'key_replaced_at', flat=True).first()
     if replaced is not None and replaced < since and (
-            replaced >= opened or period.filter(event='vault_key_replaced').exists()):
+            replaced >= opened or current.filter(event='vault_key_replaced').exists()):
         since = replaced
     return period.exclude(recovery_factor=None).values('recovery_factor'), since
 

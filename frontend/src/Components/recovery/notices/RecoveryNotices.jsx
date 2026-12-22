@@ -96,6 +96,7 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
               disabled={acknowledging}
               onBusyChange={setReplacing}
               onReplaced={onVaultKeyReplaced}
+              onNewerExposure={setExposedSince}
             />
           )}
           <ol>
