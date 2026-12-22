@@ -301,7 +301,10 @@ const ApiService = {
     // Not a request failure: holderKeyStore writes this message for the user.
     if (error?.name === 'KeyStorageError') return { error: error.message };
 
-    console.error('API Error:', error);
+    // Never the error object: its config carries the request body, which can
+    // hold a login verifier, and console errors are reported (errorTracker).
+    console.error('API Error:', error?.config?.method?.toUpperCase(), error?.config?.url,
+      error?.message);
     
     if (error.response) {
       // The request was made and the server responded with an error status
@@ -317,7 +320,7 @@ const ApiService = {
       return error.response.data;
     } else if (error.request) {
       // The request was made but no response was received
-      console.error('No response received:', error.request);
+      console.error('No response received.');
       return { error: 'No response from server. Please check your connection.' };
     } else {
       // Something happened in setting up the request

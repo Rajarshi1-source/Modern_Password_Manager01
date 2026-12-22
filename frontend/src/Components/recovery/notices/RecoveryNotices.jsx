@@ -92,6 +92,7 @@ export default function RecoveryNotices({ onVaultKeyReplaced }) {
           ) : (
             <ReplaceVaultKey
               username={username}
+              exposedSince={exposedSince}
               disabled={acknowledging}
               onBusyChange={setReplacing}
               onReplaced={onVaultKeyReplaced}

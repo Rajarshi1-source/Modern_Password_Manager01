@@ -125,7 +125,9 @@ class Command(BaseCommand):
             # from its own environment: given nothing to read, it would scan
             # that one and report this one clean.
             installed = subprocess.run(
-                [sys.executable, '-m', 'pip', 'freeze'],
+                # name==version for every package: `pip freeze` writes a local
+                # wheel as `name @ file://...`, which Safety skips unread.
+                [sys.executable, '-m', 'pip', 'list', '--format=freeze'],
                 capture_output=True, text=True, timeout=60, check=True,
             ).stdout
             result = subprocess.run(

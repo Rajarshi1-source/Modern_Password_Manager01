@@ -32,10 +32,10 @@ describe('ReplaceVaultKey', () => {
   it('replaces the key and signs this tab out', async () => {
     replaceVaultKey.mockResolvedValue({ dekId: 'new' });
     const onReplaced = vi.fn();
-    render(<ReplaceVaultKey username="alice" onReplaced={onReplaced} />);
+    render(<ReplaceVaultKey username="alice" exposedSince="2026-11-01T10:00:00Z" onReplaced={onReplaced} />);
     submit();
     await waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
-    expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice');
+    expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice', '2026-11-01T10:00:00Z');
   });
 
   it('does not sign out a session that signed in while it was running', async () => {

@@ -32,7 +32,9 @@ from auth_module.recovery_throttling import (
     VaultKeySweepThrottle,
 )
 from auth_module.auth_hash import make_auth_hash_record
-from auth_module.recovery_notice import notify as notify_recovery, unacknowledged_exposure
+from auth_module.recovery_notice import (
+    notify as notify_recovery, parse_exposed_since, recovered_since, unacknowledged_exposure,
+)
 from auth_module.models import UserSalt
 from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK
 from auth_module.quantum_recovery_models import RecoveryAttempt, RecoveryAuditLog
@@ -217,8 +219,11 @@ class VaultKeyReplaceView(APIView):
     may hold the master password they set, and replacing the key would cut the
     owner's factors off from the vault for good.
 
-    Request: ``{dek_id, blob, retired_key, login_verifier}``. The verifier proves
-    the master password, so a stolen session alone cannot do this.
+    Request: ``{dek_id, blob, retired_key, login_verifier, exposed_since}``. The
+    verifier proves the master password, so a stolen session alone cannot do
+    this; ``exposed_since`` is the warning the owner answered, so the request
+    cannot act on a later unlock's. Refused too once a recovery factor has set
+    a new master password after the unlock: that party must not inherit it.
     """
 
     permission_classes = [IsAuthenticated]
@@ -228,7 +233,8 @@ class VaultKeyReplaceView(APIView):
         blob = request.data.get('blob')
         retired_key = request.data.get('retired_key')
         login_verifier = request.data.get('login_verifier')
-        if not _valid_envelope(blob) or not is_login_verifier(login_verifier):
+        seen = parse_exposed_since(request.data.get('exposed_since'))
+        if not _valid_envelope(blob) or not is_login_verifier(login_verifier) or seen is None:
             return Response({'error': 'invalid request'}, status=400)
 
         with transaction.atomic():
@@ -253,8 +259,22 @@ class VaultKeyReplaceView(APIView):
                               'unlocks the account.'},
                     status=403,
                 )
+            # For the warning the owner answered, not one that came after it.
+            if seen != exposed_since:
+                return Response(
+                    {'error': 'Support unlocked your account again. Review the new warning.',
+                     'vault_exposed_since': exposed_since},
+                    status=409,
+                )
             if row.key_replaced_at and row.key_replaced_at >= exposed_since:
                 return Response({'error': 'The vault key was already replaced.'}, status=409)
+            if recovered_since(user, exposed_since):
+                return Response(
+                    {'error': 'A vault recovery completed after support unlocked the account, '
+                              'so the key cannot be replaced for that unlock. If it was not '
+                              'you, use the link in its email.'},
+                    status=403,
+                )
 
             now = timezone.now()
             row.blob = blob

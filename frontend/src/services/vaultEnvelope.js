@@ -147,13 +147,13 @@ export async function encryptEnvelope(data) {
  * @param {string} username
  * @returns {Promise<{dekId: string, current: boolean}>}
  */
-export async function replaceVaultKey(masterPassword, username) {
+export async function replaceVaultKey(masterPassword, username, exposedSince) {
   if (sessionVaultCrypto.isDecoySession()) {
     if (!sessionVaultCryptoV3.canVerifyMasterPassword()) throw new Error('Vault is locked.');
     await sessionVaultCryptoV3.verifyMasterPassword(masterPassword).catch(() => {});
     throw new Error(DEK_UNWRAP_FAILURE_MESSAGE);
   }
-  return sessionVaultCryptoV3.replaceVaultKey(masterPassword, username);
+  return sessionVaultCryptoV3.replaceVaultKey(masterPassword, username, exposedSince);
 }
 
 /**

@@ -832,8 +832,9 @@ class UnlockLockedAccountTests(TestCase):
         self.user.set_password(VERIFIER)
         self.user.save(update_fields=['password'])
         ack = '/api/auth/recovery-notices/acknowledge-exposure/'
-        self.assertEqual(client.post(ack).status_code, 403)
-        r = client.post(ack, {'login_verifier': VERIFIER}, format='json')
+        seen = listed['vault_exposed_since']
+        self.assertEqual(client.post(ack, {'exposed_since': seen}, format='json').status_code, 403)
+        r = client.post(ack, {'exposed_since': seen, 'login_verifier': VERIFIER}, format='json')
         self.assertEqual(r.status_code, 200)
         self.assertIsNone(client.get('/api/auth/recovery-notices/').json()['vault_exposed_since'])
         self.assertEqual(APIClient().post('/api/auth/recovery-notices/acknowledge-exposure/').status_code, 401)

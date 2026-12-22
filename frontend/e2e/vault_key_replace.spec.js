@@ -164,7 +164,7 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   // Only ciphertext left the browser.
   expect(replaceBodies).toHaveLength(1);
   const sent = JSON.parse(replaceBodies[0]);
-  expect(Object.keys(sent).sort()).toEqual(['blob', 'dek_id', 'login_verifier', 'retired_key']);
+  expect(Object.keys(sent).sort()).toEqual(['blob', 'dek_id', 'exposed_since', 'login_verifier', 'retired_key']);
   expect(replaceBodies[0]).not.toContain(password);
 
   const replaced = serverState(email);

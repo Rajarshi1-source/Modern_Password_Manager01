@@ -62,7 +62,10 @@ class CheckDependenciesTests(SimpleTestCase):
             call_command('check_dependencies', stdout=out)
         safety = next(c for c in run.call_args_list if c.args[0][0] == 'safety')
         self.assertIn('--stdin', safety.args[0])
-        self.assertEqual(safety.kwargs['input'], json.dumps(OUTDATED))  # what pip freeze printed
+        self.assertEqual(safety.kwargs['input'], json.dumps(OUTDATED))  # what the inventory printed
+        # name==version for every package, local wheels included (not `pip freeze`).
+        self.assertTrue(any(c.args[0][-3:] == ['pip', 'list', '--format=freeze']
+                            for c in run.call_args_list))
         self.assertIn('CVE-2020-13596', out.getvalue())
         self.assertIn('[HIGH] django 3.0.0', out.getvalue())
 

@@ -66,7 +66,7 @@ describe('replaceVaultKey', () => {
 
   it('sends only ciphertext, and never the master password or a raw key', async () => {
     const sent = await replace(SECOND_ID);
-    expect(Object.keys(sent).sort()).toEqual(['blob', 'dek_id', 'login_verifier', 'retired_key']);
+    expect(Object.keys(sent).sort()).toEqual(['blob', 'dek_id', 'exposed_since', 'login_verifier', 'retired_key']);
     expect(sent.dek_id).toBe(FIRST_ID);
     expect(sent.retired_key.dek_id).toBe(FIRST_ID);
     expect(sent.retired_key.v).toBe('rdek-1');
@@ -150,6 +150,18 @@ describe('replaceVaultKey', () => {
     vi.mocked(axios.post).mockRejectedValueOnce(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }));
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
     expect(vi.mocked(axios.post).mock.calls.at(-1)[2]).toEqual({ timeout: 60000 });
+    expect(v3.hasSessionKey()).toBe(false);
+  });
+
+  it('sends the warning it answers', async () => {
+    vi.mocked(axios.post).mockResolvedValueOnce({ data: { dek_id: SECOND_ID } });
+    await v3.replaceVaultKey(PASSWORD, USERNAME, '2026-11-01T10:00:00Z');
+    expect(vi.mocked(axios.post).mock.calls.at(-1)[1].exposed_since).toBe('2026-11-01T10:00:00Z');
+  });
+
+  it('treats a gateway error as an unknown outcome: the server may have committed', async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce(Object.assign(new Error('502'), { response: { status: 502 } }));
+    await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
     expect(v3.hasSessionKey()).toBe(false);
   });
 

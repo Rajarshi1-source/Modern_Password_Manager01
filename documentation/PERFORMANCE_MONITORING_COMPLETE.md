@@ -652,6 +652,8 @@ for rec in recommendations:
 ```bash
 pip install pip-audit
 # Optional fallback. Safety needs filelock<4, so it gets its own environment.
+# First remove any Safety left in the app's environment, or that copy is found first:
+pip uninstall -y safety           # with the app's environment active
 # pipx goes in the system Python, not the app's virtualenv:
 deactivate                       # if a virtual environment is active
 python -m pip install --user pipx  # externally managed Python (Debian/Ubuntu, Homebrew):

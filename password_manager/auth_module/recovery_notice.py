@@ -481,6 +481,30 @@ def unacknowledged_exposure(user):
     return None if acknowledged else unlocked_at
 
 
+def parse_exposed_since(value):
+    """The ``vault_exposed_since`` a client sends back, or None if it is not
+    a date (``parse_datetime`` raises on a well-formed impossible one)."""
+    from django.utils.dateparse import parse_datetime
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_datetime(value)
+    except ValueError:
+        return None
+
+
+def recovered_since(user, when):
+    """True if a recovery factor set a new master password after ``when``.
+    Whoever did that holds the account's credentials now, and must not inherit
+    the key replacement an earlier support unlock allowed the owner. An email
+    reset does not count: it is how the owner gets back in after the unlock."""
+    from .quantum_recovery_models import RecoveryAuditLog
+    return RecoveryAuditLog.objects.filter(
+        user=user, event_type='setup_updated', event_data__action='recovery_rotation',
+        timestamp__gt=when,
+    ).exists()
+
+
 @transaction.atomic
 def acknowledge_exposure(user, seen=None, check=None):
     """Acknowledge the open exposure; returns 'done', 'stale' or 'refused'.
@@ -538,6 +562,15 @@ def cancel_from_notice(token):
 
     if not isinstance(token, str) or not token.isascii() or not 20 <= len(token) <= 128:
         return False
+    # The account first, then the notice, as every other path that takes both
+    # (acknowledge_exposure, the unlock) does: one joined lock could take them
+    # in the other order and deadlock with those.
+    owner = RecoveryNotice.objects.filter(cancel_token_hash=_token_hash(token)).values_list(
+        'user_id', flat=True).first()
+    if owner is None:
+        return False
+    from .login_verifier import lock_sessions
+    lock_sessions(owner)
     notice = RecoveryNotice.objects.select_for_update().select_related('user').filter(
         cancel_token_hash=_token_hash(token)).first()
     now = timezone.now()

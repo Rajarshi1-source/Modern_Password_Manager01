@@ -18,7 +18,7 @@ describe('replaceVaultKey', () => {
     vi.spyOn(sessionVaultCrypto, 'isDecoySession').mockReturnValue(false);
     const replace = vi.spyOn(sessionVaultCryptoV3, 'replaceVaultKey').mockResolvedValue({ dekId: 'new' });
     await expect(replaceVaultKey('pw', 'alice')).resolves.toEqual({ dekId: 'new' });
-    expect(replace).toHaveBeenCalledWith('pw', 'alice');
+    expect(replace).toHaveBeenCalledWith('pw', 'alice', undefined);
   });
 
   it.each([[true], [false]])('refuses in a decoy session (typed password correct: %s)', async (correct) => {
