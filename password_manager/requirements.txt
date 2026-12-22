@@ -109,7 +109,7 @@ django-ipware==4.0.2
 user-agents==2.2.0
 
 # CLI & Utilities
-click==8.3.3
+click==8.5.0  # huggingface-hub 2.x (transformers>=5.25.0) needs click>=8.4.2; matches requirements-lock.txt
 click-didyoumean==0.3.1
 click-plugins==1.1.1
 click-repl==0.3.0
@@ -191,7 +191,10 @@ torch>=2.12.0
 # CVEs above -- makes that impossible: no version satisfying this floor
 # is vulnerable to any of them. Keep this unbounded; do not reintroduce
 # a <6.0 ceiling.
-transformers>=5.10.0
+# Floor raised to 5.25.0 for CVE-2026-145808 / GHSA-p9cj-vqc4-6qf6 (the `serve`
+# command ignored its force_model pin). 5.25.0 needs huggingface-hub>=2.4,
+# hence the click pin above.
+transformers>=5.25.0
 
 # Quantum Random Number Generation
 httpx>=0.27.0

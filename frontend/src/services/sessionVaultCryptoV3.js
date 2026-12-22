@@ -371,14 +371,25 @@ export async function replaceVaultKey(masterPassword, username, exposedSince) {
     throw new Error('You were signed out while this was running. Nothing was replaced.');
   }
   let data;
+  // One deadline for the whole call: `timeout` bounds one request, not the wait
+  // for a token refresh after a 401. Aborting the signal also stops the retry
+  // that refresh would send later, which reuses this request's config.
+  const abort = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      reject(new Error('The replace-key request ran out of time.'));
+    }, REPLACE_KEY_TIMEOUT_MS);
+  });
   try {
-    ({ data } = await axios.post(REPLACE_KEY_URL, {
+    ({ data } = await Promise.race([axios.post(REPLACE_KEY_URL, {
       dek_id: oldDekId,
       blob,
       retired_key: retiredKey,
       login_verifier: loginVerifier,
       exposed_since: exposedSince,
-    }, { timeout: REPLACE_KEY_TIMEOUT_MS }));
+    }, { timeout: REPLACE_KEY_TIMEOUT_MS, signal: abort.signal }), deadline]));
   } catch (err) {
     // A refusal (4xx) changed nothing. Without a response (a timeout, a dropped
     // connection), or with a 5xx, the request may have committed: the server may have
@@ -390,6 +401,8 @@ export async function replaceVaultKey(masterPassword, username, exposedSince) {
     if (generation === sessionGeneration) clearSessionKey();
     throw new Error('No answer from the server. The vault key may already have been '
       + 'replaced, so do not try again from here: sign out and sign in again to see which.');
+  } finally {
+    clearTimeout(timer);
   }
   // This session has ended on the server, and holds a key that is now replaced.
   // `current` is false if another session was signed in while the request was

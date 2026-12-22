@@ -149,7 +149,7 @@ describe('replaceVaultKey', () => {
   it('gives up after a deadline, says the outcome is unknown and stops using the key', async () => {
     vi.mocked(axios.post).mockRejectedValueOnce(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }));
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
-    expect(vi.mocked(axios.post).mock.calls.at(-1)[2]).toEqual({ timeout: 60000 });
+    expect(vi.mocked(axios.post).mock.calls.at(-1)[2]).toMatchObject({ timeout: 60000 });
     expect(v3.hasSessionKey()).toBe(false);
   });
 
@@ -163,6 +163,23 @@ describe('replaceVaultKey', () => {
     vi.mocked(axios.post).mockRejectedValueOnce(Object.assign(new Error('502'), { response: { status: 502 } }));
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
     expect(v3.hasSessionKey()).toBe(false);
+  });
+
+  it('gives up at the deadline even while a token refresh holds the request, and stops its retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      vi.mocked(axios.post).mockReturnValueOnce(new Promise(() => {})); // a 401 waiting on a refresh
+      const pending = expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('may already have been replaced');
+      await vi.waitFor(() => expect(vi.mocked(axios.post).mock.calls.at(-1)?.[0]).toContain('replace'));
+      const { signal } = vi.mocked(axios.post).mock.calls.at(-1)[2];
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(60000);
+      await pending;
+      expect(signal.aborted).toBe(true); // the retry reuses this config, so it is cancelled unsent
+      expect(v3.hasSessionKey()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('treats a dropped connection as an unknown outcome too', async () => {
