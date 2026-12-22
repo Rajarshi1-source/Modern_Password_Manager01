@@ -68,9 +68,15 @@ def exposed(user):
     return create_notice(user, 'account_unlocked', send_email=False)
 
 
+def shown(user):
+    """The warning the owner sees (any date when there is none)."""
+    from auth_module.recovery_notice import unacknowledged_exposure
+    return (unacknowledged_exposure(user) or timezone.now()).isoformat()
+
+
 def body(row, **overrides):
     return {'dek_id': str(row.dek_id), 'blob': NEW_BLOB, 'retired_key': retired(row.dek_id),
-            'login_verifier': VERIFIER, **overrides}
+            'login_verifier': VERIFIER, 'exposed_since': shown(row.user), **overrides}
 
 
 @pytest.mark.django_db
@@ -183,18 +189,47 @@ class TestReplaceKey:
         from auth_module.recovery_notice import unacknowledged_exposure
         ack = '/api/auth/recovery-notices/acknowledge-exposure/'
         wrong = base64.b64encode(b'w' * 32).decode()
-        assert client.post(ack, {}, format='json').status_code == 403
-        assert client.post(ack, {'login_verifier': wrong}, format='json').status_code == 403
+        seen = shown(user)
+        assert client.post(ack, {'login_verifier': VERIFIER}, format='json').status_code == 400
+        assert client.post(ack, {'exposed_since': seen}, format='json').status_code == 403
+        assert client.post(ack, {'exposed_since': seen, 'login_verifier': wrong},
+                           format='json').status_code == 403
         assert unacknowledged_exposure(user) is not None
-        assert client.post(ack, {'login_verifier': VERIFIER}, format='json').status_code == 200
+        assert client.post(ack, {'exposed_since': seen, 'login_verifier': VERIFIER},
+                           format='json').status_code == 200
         assert unacknowledged_exposure(user) is None
 
     def test_after_the_replacement_closing_the_warning_needs_no_password(self, client, user, wrapped, exposed):
         from auth_module.recovery_notice import unacknowledged_exposure
+        seen = shown(user)
         assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
-        r = client.post('/api/auth/recovery-notices/acknowledge-exposure/', {}, format='json')
+        r = client.post('/api/auth/recovery-notices/acknowledge-exposure/',
+                        {'exposed_since': seen}, format='json')
         assert r.status_code == 200
         assert unacknowledged_exposure(user) is None
+
+    def test_needs_the_warning_it_answers(self, client, wrapped, exposed):
+        r = client.post(REPLACE_URL, body(wrapped, exposed_since=None), format='json')
+        assert r.status_code == 400
+
+    def test_cannot_act_on_a_later_unlock(self, client, user, wrapped, exposed):
+        # Sent for one warning, arriving after support unlocked the account again.
+        seen = shown(user)
+        RecoveryAuditLog.objects.create(user=user, event_type='account_unlocked', event_data={})
+        r = client.post(REPLACE_URL, body(wrapped, exposed_since=seen), format='json')
+        assert r.status_code == 409
+        wrapped.refresh_from_db()
+        assert wrapped.blob == OLD_BLOB
+
+    def test_a_recovery_after_the_unlock_does_not_inherit_it(self, client, user, wrapped, exposed):
+        # Whoever recovered with a factor since holds the password now: replacing
+        # the key would let them remove the owner's remaining factors.
+        RecoveryAuditLog.objects.create(user=user, event_type='setup_updated', event_data={
+            'subsystem': 'wrapped_dek', 'action': 'recovery_rotation'})
+        r = client.post(REPLACE_URL, body(wrapped), format='json')
+        assert r.status_code == 403
+        wrapped.refresh_from_db()
+        assert wrapped.blob == OLD_BLOB
 
     def test_refused_twice_for_one_exposure(self, client, wrapped, exposed):
         assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200

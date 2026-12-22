@@ -333,7 +333,9 @@ export async function changeMasterPassword(oldPassword, newPassword) {
  * @param {string} username - Account name the login verifier is derived from.
  * @returns {Promise<{dekId: string}>}
  */
-export async function replaceVaultKey(masterPassword, username) {
+// `exposedSince`: the warning the owner is answering. The server replaces the
+// key only for that unlock, not for one that came after it.
+export async function replaceVaultKey(masterPassword, username, exposedSince) {
   if (!sessionDEK || !sessionWrappedBlob) throw new Error('Vault is locked.');
   const generation = sessionGeneration;
   const oldDekX = await unwrapDEK(sessionWrappedBlob, masterPassword, { extractable: true });
@@ -375,14 +377,16 @@ export async function replaceVaultKey(masterPassword, username) {
       blob,
       retired_key: retiredKey,
       login_verifier: loginVerifier,
+      exposed_since: exposedSince,
     }, { timeout: REPLACE_KEY_TIMEOUT_MS }));
   } catch (err) {
-    // A refusal has a response and changed nothing. Without one (a timeout, a
-    // dropped connection) the request may have committed: the server may have
+    // A refusal (4xx) changed nothing. Without a response (a timeout, a dropped
+    // connection), or with a 5xx, the request may have committed: the server may have
     // replaced the key and ended this session, so do not keep
     // sealing items under a key that may be retired, and do not retry from here.
     // A session signed in since is not this one's to end.
-    if (err?.response) throw err;
+    // A 5xx may come from a gateway after the server committed: unknown too.
+    if (err?.response && err.response.status < 500) throw err;
     if (generation === sessionGeneration) clearSessionKey();
     throw new Error('No answer from the server. The vault key may already have been '
       + 'replaced, so do not try again from here: sign out and sign in again to see which.');

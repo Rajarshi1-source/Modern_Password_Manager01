@@ -21,9 +21,10 @@ from .login_verifier import is_login_verifier
 from .recovery_throttling import ExposureAcknowledgeThrottle, RecoveryNoticeCancelThrottle
 
 from .models import RecoveryNotice
-from django.utils.dateparse import parse_datetime
 
-from .recovery_notice import acknowledge_exposure, cancel_from_notice, unacknowledged_exposure
+from .recovery_notice import (
+    acknowledge_exposure, cancel_from_notice, parse_exposed_since, unacknowledged_exposure,
+)
 
 CANCEL_ANSWER = (
     'If that link was valid and not expired, the recovery it reported has been stopped. '
@@ -58,14 +59,10 @@ def acknowledge_vault_exposure(request):
     """``{exposed_since, login_verifier}``. The verifier is needed while the
     key has not been replaced since the unlock: acknowledging then also ends
     the chance to replace it, which a stolen session alone must not decide."""
-    seen = request.data.get('exposed_since')
-    if seen is not None:
-        try:
-            seen = parse_datetime(seen) if isinstance(seen, str) else None
-        except ValueError:  # well-formed but not a date, such as 30 February
-            seen = None
-        if seen is None:
-            return Response({'error': 'invalid exposed_since'}, status=400)
+    # Required: an acknowledgement is for the warning the owner was shown.
+    seen = parse_exposed_since(request.data.get('exposed_since'))
+    if seen is None:
+        return Response({'error': 'invalid exposed_since'}, status=400)
     verifier = request.data.get('login_verifier')
 
     def proves_password(user):

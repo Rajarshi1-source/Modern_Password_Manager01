@@ -8,7 +8,9 @@ import { replaceVaultKey } from '../../../services/vaultEnvelope';
  * receives the new key only wrapped under the master password. `onReplaced`
  * signs this tab out: the server has already ended every session.
  */
-export default function ReplaceVaultKey({ username, disabled = false, onBusyChange, onReplaced }) {
+export default function ReplaceVaultKey({
+  username, exposedSince, disabled = false, onBusyChange, onReplaced,
+}) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -20,7 +22,7 @@ export default function ReplaceVaultKey({ username, disabled = false, onBusyChan
     onBusyChange?.(true);
     setError('');
     try {
-      const { current } = await replaceVaultKey(password, username);
+      const { current } = await replaceVaultKey(password, username, exposedSince);
       // Not when the tab has signed in again meanwhile: signing out is for the session that asked.
       if (current !== false) await onReplaced?.();
     } catch (err) {
