@@ -739,6 +739,41 @@ class UnlockLockedAccountTests(TestCase):
         owners.refresh_from_db()
         self.assertEqual(owners.status, 'active')
 
+    def _assert_a_superseded_notice_does_not_cost_a_factor(self, event):
+        # Unlocked eleven and ten days ago; the older event's notice arrives only
+        # today, then the owner cancels an unrelated reset.
+        from auth_module.recovery_notice import create_notice
+        happened = timezone.now() - timedelta(days=11)
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=11), timedelta(days=11))
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=11))
+        owners = self._factor('recovery_key', age=timedelta(days=9))
+        create_notice(self.user, event, occurred_at=happened)
+        self._lock()
+        self._unlock()
+        owners.refresh_from_db()
+        self.assertEqual(owners.status, 'active')
+
+    def test_a_superseded_unlock_notice_does_not_cost_the_owner_a_factor(self):
+        self._assert_a_superseded_notice_does_not_cost_a_factor('account_unlocked')
+
+    def test_a_superseded_replacement_notice_does_not_cost_the_owner_a_factor(self):
+        self._assert_a_superseded_notice_does_not_cost_a_factor('vault_key_replaced')
+
+    def test_a_factor_named_by_a_superseded_notice_is_still_revoked(self):
+        from auth_module.recovery_notice import create_notice
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=10))
+        used = self._factor('recovery_key')
+        other = self._factor('passkey')
+        create_notice(self.user, 'recovery_completed', recovery_factor_id=used.pk,
+                      occurred_at=timezone.now() - timedelta(days=11))
+        self._lock()
+        self._unlock()
+        used.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual((used.status, other.status), ('revoked', 'active'))
+
     def _lock_from_last_mail(self):
         from auth_module.recovery_notice import cancel_from_notice
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, mail.outbox[-1].body).group(1)))
