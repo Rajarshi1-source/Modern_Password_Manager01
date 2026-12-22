@@ -690,6 +690,41 @@ class UnlockLockedAccountTests(TestCase):
         enrolled.refresh_from_db()
         self.assertEqual(enrolled.status, 'revoked')
 
+    def _unlocked_then_replaced(self, unlocked, swapped):
+        """An unlock, then a key replacement whose notice was lost."""
+        from auth_module.quantum_recovery_models import RecoveryAuditLog
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        entry = RecoveryAuditLog.objects.create(
+            user=self.user, event_type='account_unlocked', event_data={})
+        RecoveryAuditLog.objects.filter(pk=entry.pk).update(timestamp=timezone.now() - unlocked)
+        VaultWrappedDEK.objects.filter(user=self.user).update(key_replaced_at=timezone.now() - swapped)
+
+    def test_a_factor_enrolled_after_an_unlock_reported_days_late_is_revoked(self):
+        # The replacement is older than the cancel window and has no notice, so
+        # only the disputed unlock's own time shows the factor came after it.
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        owners = self._factor('passkey')
+        self._unlocked_then_replaced(timedelta(hours=97), timedelta(hours=96))
+        enrolled = self._factor('recovery_key', age=timedelta(hours=96) - timedelta(minutes=5))
+        link = create_notice(self.user, 'account_unlocked').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        self._unlock()
+        enrolled.refresh_from_db()
+        owners.refresh_from_db()
+        self.assertEqual(enrolled.status, 'revoked')
+        self.assertEqual(owners.status, 'active')
+
+    def test_an_earlier_unlock_and_replacement_do_not_cost_the_owner_a_factor(self):
+        # Both are over and undisputed; a later reset is what gets cancelled.
+        self._vault()
+        self._unlocked_then_replaced(timedelta(hours=97), timedelta(hours=96))
+        owners = self._factor('recovery_key', age=timedelta(hours=95))
+        self._lock()
+        self._unlock()
+        owners.refresh_from_db()
+        self.assertEqual(owners.status, 'active')
+
     def _lock_from_last_mail(self):
         from auth_module.recovery_notice import cancel_from_notice
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, mail.outbox[-1].body).group(1)))

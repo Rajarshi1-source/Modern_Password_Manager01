@@ -18,15 +18,16 @@ from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2] / 'password_manager'
 
-# (package, file with the pin): why the disagreement is accepted. An entry that no
-# longer matches anything fails the check, so it cannot outlive its reason.
+# (package, file with the pin, the bound it breaks): why the disagreement is accepted.
+# Only that bound: a new floor the same pin breaks still fails. An entry that no longer
+# matches anything fails the check, so it cannot outlive its reason.
 _SCIPY = 'the cap needs numpy<2.3, the lock is on 2.3.5; nothing installs the lock files'
 _SETUPTOOLS = 'the <81 ceiling is for the SBOM step only, see requirements-constraints.txt'
 ACCEPTED = {
-    ('scipy', 'requirements-lock.txt'): _SCIPY,
-    ('scipy', 'ml_dark_web/requirements-lock.txt'): _SCIPY,
-    ('setuptools', 'requirements-lock.txt'): _SETUPTOOLS,
-    ('setuptools', 'ml_dark_web/requirements-lock.txt'): _SETUPTOOLS,
+    ('scipy', 'requirements-lock.txt', '<1.14.0'): _SCIPY,
+    ('scipy', 'ml_dark_web/requirements-lock.txt', '<1.14.0'): _SCIPY,
+    ('setuptools', 'requirements-lock.txt', '<81'): _SETUPTOOLS,
+    ('setuptools', 'ml_dark_web/requirements-lock.txt', '<81'): _SETUPTOOLS,
 }
 
 
@@ -54,7 +55,7 @@ def exact_pin(req):
 
 
 def conflicts(files):
-    """(package, pinned file, message) for each pin another file refuses."""
+    """((package, pinned file, bound), message) for each bound in another file a pin breaks."""
     by_package = {}
     for path in files:
         name = path.relative_to(ROOT).as_posix()
@@ -68,19 +69,18 @@ def conflicts(files):
             for other, other_number, wanted in entries:
                 if other == name or (name.endswith('-lock.txt') and other.endswith('-lock.txt')):
                     continue
-                if wanted.specifier.contains(pin, prereleases=True):
-                    continue
-                yield package, name, (
-                    f'{package}: {name}:{number} pins {pin}, but '
-                    f'{other}:{other_number} asks for {wanted.specifier}')
+                for bound in wanted.specifier:
+                    if not bound.contains(pin, prereleases=True):
+                        yield (package, name, str(bound)), (
+                            f'{package}: {name}:{number} pins {pin}, but '
+                            f'{other}:{other_number} asks for {bound}')
 
 
 def main():
     files = sorted(ROOT.glob('requirements*.txt')) + sorted(
         (ROOT / 'ml_dark_web').glob('requirements*.txt'))
     found, used = [], set()
-    for package, name, message in conflicts(files):
-        key = (package, name)
+    for key, message in conflicts(files):
         if key in ACCEPTED:
             used.add(key)
             print(f'accepted: {message} ({ACCEPTED[key]})')

@@ -259,6 +259,16 @@ def _lock_period(user):
     )
     first = period.order_by('created_at').values_list('created_at', flat=True).first()
     since = first - NOTICE_LAG
+    # Support's unlock records its own time too (its audit entry, written with it).
+    # If that unlock is in the period, whoever got it may have replaced the key and
+    # enrolled a factor long before its notice was written, however late that was.
+    if period.filter(event='account_unlocked').exists():
+        from .quantum_recovery_models import RecoveryAuditLog
+        unlocked = RecoveryAuditLog.objects.filter(
+            user=user, event_type='account_unlocked',
+        ).order_by('-timestamp').values_list('timestamp', flat=True).first()
+        if unlocked is not None:
+            since = min(since, unlocked)
     # A key replacement records its own time: whoever made it may have enrolled a
     # factor before its notice was written (beyond NOTICE_LAG), or with no notice
     # written at all. So the key's row decides, and the notice only adds a swap
