@@ -124,6 +124,10 @@ Add to cron (Linux/Mac):
 0 2 * * * cd /path/to/password_manager && python manage.py check_dependencies --save
 ```
 
+Cron runs with a minimal `PATH`: use the app environment's own `python`, and for the
+Safety fallback add a `PATH=` line above the job that includes that environment's `bin`
+directory and pipx's (`pipx environment --value PIPX_BIN_DIR`).
+
 Or Windows Task Scheduler:
 - Action: Run program
 - Program: `python`

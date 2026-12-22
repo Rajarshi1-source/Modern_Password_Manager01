@@ -11,7 +11,9 @@ before it took its locks (a recovery, a session) or written earlier in it.
 
 The records that say whether a session is still valid are always read from
 ``default``: each request checks them before any transaction, and a lagging replica
-would keep accepting a session that was just ended.
+would keep accepting a session that was just ended. So is the wrapped vault key: a
+sign-in just after it was replaced would open the old copy, which the unchanged master
+password still unwraps, and go on sealing items under the replaced key.
 
 Enable in settings.py::
 
@@ -31,6 +33,8 @@ _SESSION_VALIDITY = {
     'token_blacklist.outstandingtoken',
 }
 
+_PRIMARY_ONLY = _SESSION_VALIDITY | {'auth_module.vaultwrappeddek'}
+
 
 def _replica_configured() -> bool:
     return 'replica' in getattr(settings, 'DATABASES', {})
@@ -40,7 +44,7 @@ class PrimaryReplicaRouter:
     """Route reads outside a transaction to the replica, the rest to the primary."""
 
     def db_for_read(self, model, **hints):
-        if (_replica_configured() and model._meta.label_lower not in _SESSION_VALIDITY
+        if (_replica_configured() and model._meta.label_lower not in _PRIMARY_ONLY
                 and not connections['default'].in_atomic_block):
             return 'replica'
         return 'default'

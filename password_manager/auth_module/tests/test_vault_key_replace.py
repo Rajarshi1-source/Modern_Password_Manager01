@@ -394,6 +394,14 @@ class TestStaleItems:
         self.item(user, 'not an envelope \\u0073')
         assert [i['id'] for i in client.get(STALE_URL).json()['items']] == [str(row.id)]
 
+    def test_moves_a_row_that_names_no_key(self, client, user, wrapped):
+        row = self.item(user, json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q='}))
+        listed = client.get(STALE_URL).json()['items']
+        assert [i['id'] for i in listed] == [str(row.id)]
+        r = client.post(STALE_URL, {'items': [
+            {**listed[0], 'encrypted_data': envelope(wrapped.dek_id)}]}, format='json')
+        assert r.json() == {'rewritten': 1}
+
     def test_reads_the_key_id_as_the_browser_does_not_by_its_spacing(self, client, user, wrapped):
         spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',
                              'dek_id': str(wrapped.dek_id)}, separators=(', ', ':'))

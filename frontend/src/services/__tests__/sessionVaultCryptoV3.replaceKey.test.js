@@ -220,6 +220,25 @@ describe('replaceVaultKey', () => {
     expect(await v3.decryptItem(JSON.stringify(sealed))).toEqual({ _staleDek: true });
   });
 
+  it('reads an item that names no key, whichever key sealed it', async () => {
+    const unlabelled = async (secret) => {
+      const { dek_id: _id, ...rest } = JSON.parse(await v3.encryptItem({ secret }));
+      return JSON.stringify(rest);
+    };
+    const first = await unlabelled('first');
+    await replace(SECOND_ID);
+    await signIn();
+    const second = await unlabelled('second');
+    await replace(THIRD_ID);
+    await signIn();
+    const third = await unlabelled('third');
+    expect(await v3.decryptItem(first)).toEqual({ secret: 'first' });
+    expect(await v3.decryptItem(second)).toEqual({ secret: 'second' });
+    expect(await v3.decryptItem(third)).toEqual({ secret: 'third' });
+    const damaged = JSON.stringify({ ...JSON.parse(first), ct: btoa('nope'.repeat(8)) });
+    await expect(v3.decryptItem(damaged)).rejects.toThrow();
+  });
+
   it('reads as stale when a retired key entry is damaged', async () => {
     const sealed = await v3.encryptItem({ secret: 'row' });
     await replace(SECOND_ID);
@@ -274,6 +293,18 @@ describe('re-encrypting rows at sign-in', () => {
     const row = vi.mocked(axios.post).mock.calls.at(-1)[1].items[0];
     expect(row.id).toBe('a');
     expect(row.updated_at).toBe('t');
+    expect(JSON.parse(row.encrypted_data).dek_id).toBe(SECOND_ID);
+    expect(await v3.decryptItem(row.encrypted_data)).toEqual({ secret: 'old row' });
+  });
+
+  it('moves a row that names no key, and labels it', async () => {
+    const { dek_id: _id, ...rest } = JSON.parse(await v3.encryptItem({ secret: 'old row' }));
+    await replace(SECOND_ID);
+    await signIn();
+    serve([{ items: [{ id: 'a', updated_at: 't', encrypted_data: JSON.stringify(rest) }], next: null }]);
+    vi.mocked(axios.post).mockResolvedValueOnce({ data: { rewritten: 1 } });
+    expect((await migrate()).migratedCount).toBe(1);
+    const row = vi.mocked(axios.post).mock.calls.at(-1)[1].items[0];
     expect(JSON.parse(row.encrypted_data).dek_id).toBe(SECOND_ID);
     expect(await v3.decryptItem(row.encrypted_data)).toEqual({ secret: 'old row' });
   });

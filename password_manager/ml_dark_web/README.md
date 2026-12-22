@@ -44,6 +44,10 @@ This module implements a comprehensive ML-based dark web monitoring system that 
 # Navigate to project directory
 cd password_manager
 
+# Upgrading an older environment: Safety needs filelock<4, so remove it first
+# (as a scanner it goes in its own pipx environment, see requirements-dev.txt)
+pip uninstall -y safety
+
 # Install ML dependencies
 pip install -r ml_dark_web/requirements_ml_darkweb.txt
 
