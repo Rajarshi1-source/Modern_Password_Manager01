@@ -23,5 +23,15 @@ class PrimaryReplicaRouterTests(TransactionTestCase):
             self.assertEqual(User.objects.filter(pk=1).db, 'default')
         self.assertEqual(User.objects.filter(pk=1).db, 'replica')
 
+    def test_whether_a_session_is_still_valid_is_read_from_the_primary(self):
+        # Authentication asks this before any transaction, so a lagging replica
+        # would keep accepting a session that was just ended.
+        from django.apps import apps
+
+        from shared.db_router import _SESSION_VALIDITY
+        for label in _SESSION_VALIDITY:
+            with self.subTest(label):  # get_model also catches a misspelt label
+                self.assertEqual(apps.get_model(label).objects.all().db, 'default')
+
     def test_writes_use_the_primary(self):
         self.assertEqual(PrimaryReplicaRouter().db_for_write(User), 'default')

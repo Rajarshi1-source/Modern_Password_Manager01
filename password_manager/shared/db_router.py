@@ -9,6 +9,10 @@ Inside a transaction on ``default``, reads go to ``default`` too: a transaction
 decides from what it reads, and a lagging replica would hide rows committed just
 before it took its locks (a recovery, a session) or written earlier in it.
 
+The records that say whether a session is still valid are always read from
+``default``: each request checks them before any transaction, and a lagging replica
+would keep accepting a session that was just ended.
+
 Enable in settings.py::
 
     DATABASE_ROUTERS = ['shared.db_router.PrimaryReplicaRouter']
@@ -16,6 +20,16 @@ Enable in settings.py::
 
 from django.conf import settings
 from django.db import connections
+
+
+# What auth_module.login_verifier.revoke_sessions writes or deletes.
+_SESSION_VALIDITY = {
+    'auth_module.loginverifierstate',
+    'authtoken.token',
+    'sessions.session',
+    'token_blacklist.blacklistedtoken',
+    'token_blacklist.outstandingtoken',
+}
 
 
 def _replica_configured() -> bool:
@@ -26,7 +40,8 @@ class PrimaryReplicaRouter:
     """Route reads outside a transaction to the replica, the rest to the primary."""
 
     def db_for_read(self, model, **hints):
-        if _replica_configured() and not connections['default'].in_atomic_block:
+        if (_replica_configured() and model._meta.label_lower not in _SESSION_VALIDITY
+                and not connections['default'].in_atomic_block):
             return 'replica'
         return 'default'
 
