@@ -3,7 +3,7 @@ name: Dependency Compatibility
 # =============================================================================
 # Catches dependency incompatibilities automatically instead of by hand.
 #
-# Two checks, because neither alone is enough:
+# Three checks, because none alone is enough:
 #
 #   1. RESOLVE -- `pip install --dry-run` (nothing is installed) over the
 #      requirement sets that actually ship or get tested. A conflict between
@@ -21,6 +21,11 @@ name: Dependency Compatibility
 #      still calls (Twisted 26.4.0 still used pyOpenSSL's X509Req, removed in
 #      26.3.0; fixed in Twisted 26.10.0).
 #
+#   3. AGREE -- .github/scripts/check_requirement_files.py compares the files with
+#      each other, in seconds and offline: an exact pin (in a lock file, say) that
+#      another file's floor or cap refuses. Each set can resolve on its own while
+#      the lock still pins the version a raised security floor was meant to end.
+#
 # What this does NOT replace: the Django test suite (ci.yml / backend-ci.yml
 # still install requirements.txt and run everything). This is a fast tripwire
 # for the library layer, not a behavioural guarantee for the app.
@@ -30,9 +35,9 @@ name: Dependency Compatibility
 #     resolve to changes whenever upstream releases. The weekly run can go red
 #     with no repo change. That is the intended early warning, but it is noise
 #     if nobody acts on it. PRs only run this when a requirements file changes.
-#   * The lock-file legs are ADVISORY (continue-on-error) until they have run
-#     green in CI for a few weeks: they were never installed anywhere before,
-#     so their first results are unproven.
+#   * Every leg blocks. The shipped-image and lock-file legs started as advisory
+#     and were made blocking in PR #604, after 8 green weekly runs in a row. Set
+#     `advisory: true` on a NEW leg until it has a few green weeks of its own.
 #   * `pip install --dry-run` may build sdist metadata, i.e. run package build
 #     code, exactly like the existing `pip install` steps. The job has
 #     contents: read, no secrets, and Harden-Runner in audit mode.
@@ -45,6 +50,7 @@ on:
       - 'password_manager/requirements*.txt'
       - 'password_manager/ml_dark_web/requirements*.txt'
       - '.github/scripts/dependency_smoke.py'
+      - '.github/scripts/check_requirement_files.py'
       - '.github/workflows/dependency-compat.yml'
   schedule:
     - cron: '23 5 * * 1'  # weekly, Monday 05:23 UTC: catches upstream drift
@@ -58,6 +64,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  agree:
+    name: Requirement files agree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+
+      - name: Compare the requirement files
+        run: |
+          python -m pip install "packaging==25.0"
+          python .github/scripts/check_requirement_files.py
+
   compat:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -69,21 +100,25 @@ jobs:
       matrix:
         include:
           # Exactly what docker/backend/Dockerfile installs, resolved together.
-          # ADVISORY until proven: nobody has ever resolved core + ml jointly (the
-          # Dockerfile installed them separately and, before PR #558, swallowed
-          # ML failures), so a
-          # real pre-existing conflict could surface on the first run. Flip
-          # `advisory` to false once it has run green for a few weeks.
           - name: Shipped image (core + ml)
             args: >-
               -r password_manager/requirements-core.txt
               -r password_manager/requirements-ml.txt
             smoke: true
-            advisory: true
+            advisory: false
           # What ci.yml / backend-ci.yml install and run the test suite against.
           - name: Test environment (requirements.txt)
             args: -r password_manager/requirements.txt
             smoke: true
+            advisory: false
+          # What security.yml installs. The constraints file pins transitive
+          # packages too, so a raised floor can conflict with it alone (PR #604:
+          # transformers>=5.25.0 against tokenizers==0.22.1).
+          - name: Production install (prod + constraints)
+            args: >-
+              -r password_manager/requirements-prod.txt
+              -c password_manager/requirements-constraints.txt
+            smoke: false
             advisory: false
           # The lock files are resolved from a copy (resolve.txt) with the pins in
           # `exclude` dropped. liboqs-python is no longer excluded: the image now
@@ -98,7 +133,7 @@ jobs:
               -r resolve.txt
               --extra-index-url https://download.pytorch.org/whl/cpu
             smoke: false
-            advisory: true
+            advisory: false
           - name: Lock file (ml_dark_web/requirements-lock.txt)
             lock_file: password_manager/ml_dark_web/requirements-lock.txt
             exclude: ''
@@ -106,7 +141,7 @@ jobs:
               -r resolve.txt
               --extra-index-url https://download.pytorch.org/whl/cpu
             smoke: false
-            advisory: true
+            advisory: false
 
     steps:
       - name: Harden Runner
