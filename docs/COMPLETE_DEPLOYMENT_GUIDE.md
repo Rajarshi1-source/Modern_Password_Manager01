@@ -474,6 +474,7 @@ cd password_manager
 cd password_manager
 
 # Install ML dependencies
+pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r ml_dark_web/requirements_ml_darkweb.txt
 
 # Install spaCy model

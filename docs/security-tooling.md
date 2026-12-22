@@ -5,6 +5,11 @@ Bandit, Safety, pip-audit, Syft, Cosign, Codacy, Snyk, StackHawk**. This
 document lists the *supplemental* tools we've added and the ones we are
 deliberately *not* adding yet (with the cost and trigger).
 
+Safety is no longer in the Python requirements: it needs `filelock<4`, and they need
+`filelock>=4.3.0`. pip does not remove it on an upgrade, so run `pip uninstall -y safety`
+in an existing environment before installing the requirements. To run it locally, see
+"Dependency Scanner Errors" in `documentation/PERFORMANCE_MONITORING_COMPLETE.md`.
+
 ## Now in CI
 
 | Tool | Layer | Where |

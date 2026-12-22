@@ -22,6 +22,7 @@ This guide will help you set up the ML-powered dark web monitoring feature in yo
 cd password_manager
 
 # Install ML dependencies
+pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r ml_dark_web/requirements_ml_darkweb.txt
 
 # Install spaCy model

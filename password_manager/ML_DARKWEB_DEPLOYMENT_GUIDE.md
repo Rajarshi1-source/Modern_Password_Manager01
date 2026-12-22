@@ -94,6 +94,7 @@ sudo make install
 ### Python Packages
 
 ```bash
+pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt
 pip install gunicorn daphne channels-redis
 ```

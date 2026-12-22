@@ -72,11 +72,12 @@ def send_password_reset_email(email, ip_address, user_agent):
     return bool(sent)
 
 
-@shared_task
-def send_recovery_notice(user_id, event, ip_address=None, user_agent='', recovery_factor_id=None,
-                         occurred_at=None):
+@shared_task(bind=True)
+def send_recovery_notice(self, user_id, event, ip_address=None, user_agent='',
+                         recovery_factor_id=None):
     """Record a recovery notice and email its cancel link
-    (auth_module/recovery_notice.py)."""
+    (auth_module/recovery_notice.py). When the event happened comes in the
+    ``occurred_at`` message header (see ``notify``)."""
     from django.contrib.auth.models import User
     from django.utils.dateparse import parse_datetime
 
@@ -85,6 +86,7 @@ def send_recovery_notice(user_id, event, ip_address=None, user_agent='', recover
     user = User.objects.filter(pk=user_id).first()
     if user is None:
         return None
+    occurred_at = (self.request.headers or {}).get('occurred_at')
     return str(create_notice(user, event, ip_address, user_agent,
                              recovery_factor_id=recovery_factor_id,
                              occurred_at=parse_datetime(occurred_at) if occurred_at else None).id)
