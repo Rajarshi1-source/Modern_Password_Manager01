@@ -30,7 +30,7 @@ filelock==4.7.0
 marshmallow==4.1.2
 certifi>=2026.10.19  # PYSEC-2026-4320: fixed in the 2026.10.19 CA bundle
 sentencepiece==0.2.1
-tokenizers==0.22.1
+tokenizers==0.23.3  # transformers>=5.25.0 needs >=0.23.1,<0.24; same pin as the lock files
 PySocks==1.7.1
 webdriver-manager==4.0.2
 
