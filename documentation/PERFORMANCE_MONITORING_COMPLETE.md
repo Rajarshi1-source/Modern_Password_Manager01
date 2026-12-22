@@ -660,7 +660,7 @@ python -m pip install --user pipx  # externally managed Python (Debian/Ubuntu, H
                                   # sudo apt install pipx   or   brew install pipx
 python -m pipx ensurepath        # pipx from apt/brew: pipx ensurepath
                                  # puts pipx's apps on PATH; open a new shell after it
-pipx install "safety==2.3.5"
+pipx install --force "safety==2.3.5"   # --force replaces a Safety pipx already has
 # Then reactivate the app's environment and check Safety is found from it:
 safety --version
 ```

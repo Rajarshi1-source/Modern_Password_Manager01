@@ -257,7 +257,16 @@ def _lock_period(user):
         user=user, event__in=COMPLETED_EVENTS, created_at__gte=locked.created_at - CANCEL_WINDOW,
     )
     first = period.order_by('created_at').values_list('created_at', flat=True).first()
-    return period.exclude(recovery_factor=None).values('recovery_factor'), first - NOTICE_LAG
+    since = first - NOTICE_LAG
+    if period.filter(event='vault_key_replaced').exists():
+        # The swap records its own time: whoever made it may have enrolled a
+        # factor before a delayed notice was written, beyond NOTICE_LAG.
+        from .recovery_models_v2 import VaultWrappedDEK
+        replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
+            'key_replaced_at', flat=True).first()
+        if replaced is not None and replaced < since:
+            since = replaced
+    return period.exclude(recovery_factor=None).values('recovery_factor'), since
 
 
 def _shares_released_since(user, since):

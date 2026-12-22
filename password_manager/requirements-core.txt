@@ -109,7 +109,7 @@ django-ipware==4.0.2
 user-agents==2.2.0
 
 # CLI & Utilities
-click==8.1.8
+click==8.5.0  # huggingface-hub 2.x (transformers>=5.25.0, requirements-ml.txt) needs click>=8.4.2; matches requirements-lock.txt
 click-didyoumean==0.3.1
 click-plugins==1.1.1
 click-repl==0.3.0
