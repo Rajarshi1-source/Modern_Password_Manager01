@@ -560,9 +560,11 @@ def acknowledge_exposure(user, seen=None, check=None):
             user=user, event='account_unlocked', created_at__gte=unlocked_at,
     ).update(exposure_acknowledged_at=now):
         # The unlock's notice was never written: record the unlock here, with
-        # the acknowledgement and no live link.
+        # the acknowledgement and no live link. Dated when the unlock happened:
+        # dated today it would put an old unlock in a later lock's period, which
+        # costs the owner the factors enrolled since (_lock_period).
         RecoveryNotice.objects.create(
-            user=user, event='account_unlocked', created_at=now, cancel_until=now,
+            user=user, event='account_unlocked', created_at=unlocked_at, cancel_until=now,
             cancel_token_hash=_token_hash(secrets.token_urlsafe(32)),
             exposure_acknowledged_at=now,
         )
