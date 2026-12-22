@@ -278,6 +278,20 @@ describe('re-encrypting rows at sign-in', () => {
     expect(await v3.decryptItem(row.encrypted_data)).toEqual({ secret: 'old row' });
   });
 
+  it('still moves stale rows when the vault list fails', async () => {
+    const sealed = await v3.encryptItem({ secret: 'old row' });
+    await replace(SECOND_ID);
+    await signIn();
+    serve([{ items: [{ id: 'a', updated_at: 't', encrypted_data: sealed }], next: null }]);
+    const answer = vi.mocked(axios.get).getMockImplementation();
+    vi.mocked(axios.get).mockImplementation(async (url) => {
+      if (url === '/api/vault/') throw new Error('500');
+      return answer(url);
+    });
+    vi.mocked(axios.post).mockResolvedValueOnce({ data: { rewritten: 1 } });
+    expect(await migrate()).toEqual({ migratedCount: 1, totalCount: 0 });
+  });
+
   it('leaves an unreadable row alone and carries on', async () => {
     const good = await v3.encryptItem({ secret: 'good' });
     await replace(SECOND_ID);

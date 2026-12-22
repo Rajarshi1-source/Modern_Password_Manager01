@@ -253,19 +253,22 @@ def _lock_period(user):
     locked = RecoveryNotice.objects.filter(user=user, locked_account=True).order_by('created_at').first()
     if locked is None:
         return None, None
+    opened = locked.created_at - CANCEL_WINDOW
     period = RecoveryNotice.objects.filter(
-        user=user, event__in=COMPLETED_EVENTS, created_at__gte=locked.created_at - CANCEL_WINDOW,
+        user=user, event__in=COMPLETED_EVENTS, created_at__gte=opened,
     )
     first = period.order_by('created_at').values_list('created_at', flat=True).first()
     since = first - NOTICE_LAG
-    if period.filter(event='vault_key_replaced').exists():
-        # The swap records its own time: whoever made it may have enrolled a
-        # factor before a delayed notice was written, beyond NOTICE_LAG.
-        from .recovery_models_v2 import VaultWrappedDEK
-        replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
-            'key_replaced_at', flat=True).first()
-        if replaced is not None and replaced < since:
-            since = replaced
+    # A key replacement records its own time: whoever made it may have enrolled a
+    # factor before its notice was written (beyond NOTICE_LAG), or with no notice
+    # written at all. So the key's row decides, and the notice only adds a swap
+    # from before the period that was reported in it.
+    from .recovery_models_v2 import VaultWrappedDEK
+    replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
+        'key_replaced_at', flat=True).first()
+    if replaced is not None and replaced < since and (
+            replaced >= opened or period.filter(event='vault_key_replaced').exists()):
+        since = replaced
     return period.exclude(recovery_factor=None).values('recovery_factor'), since
 
 
