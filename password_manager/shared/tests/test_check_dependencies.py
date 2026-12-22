@@ -82,6 +82,15 @@ class CheckDependenciesTests(SimpleTestCase):
         self.assertEqual(installs, [['pip', 'install', '--upgrade', 'django==3.0.8']])
         self.assertIn('no fix above 3.0.0 for CVE-C', out.getvalue())
 
+    def test_severity_does_not_read_rce_in_resource(self):
+        from shared.management.commands.check_dependencies import Command
+        for description, severity in (
+                ('Denial of service through resource exhaustion', 'MEDIUM'),
+                ('Pre-auth RCE in the parser', 'CRITICAL'),
+                ('ReDoS in the parser', 'MEDIUM')):
+            with self.subTest(description):
+                self.assertEqual(Command()._determine_severity(description), severity)
+
 
 class SaveResultsTests(TestCase):
     def save(self, report):

@@ -20,6 +20,7 @@ import uuid
 
 from django.contrib.auth.models import User
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -327,8 +328,10 @@ class VaultStaleItemsView(APIView):
         stale = (
             EncryptedVaultItem.objects
             # The bare version, not its compact JSON: the item API stores the
-            # text as sent, and the parsed check below decides.
-            .filter(user=request.user, encrypted_data__contains=ITEM_VERSION)
+            # text as sent, and the parsed check below decides. A backslash, which
+            # the browser's own envelopes never hold, may be JSON escaping it.
+            .filter(Q(encrypted_data__contains=ITEM_VERSION) | Q(encrypted_data__contains='\\'),
+                    user=request.user)
             .exclude(encrypted_data__contains=f'"dek_id":"{row.dek_id}"')
             .order_by('id')
         )

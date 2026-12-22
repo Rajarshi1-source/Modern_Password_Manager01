@@ -394,8 +394,10 @@ class Command(BaseCommand):
     def _determine_severity(self, description):
         """Determine severity level from description."""
         description_lower = description.lower()
-        
-        if any(word in description_lower for word in ['critical', 'remote code execution', 'rce', 'arbitrary code']):
+
+        # 'rce' as a whole word: 'resource' holds it too.
+        if re.search(r'\brce\b', description_lower) or any(
+                word in description_lower for word in ['critical', 'remote code execution', 'arbitrary code']):
             return 'CRITICAL'
         elif any(word in description_lower for word in ['high', 'sql injection', 'xss', 'csrf']):
             return 'HIGH'

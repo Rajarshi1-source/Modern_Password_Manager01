@@ -387,6 +387,13 @@ class TestStaleItems:
         row = self.item(user, spaced)
         assert [i['id'] for i in client.get(STALE_URL).json()['items']] == [str(row.id)]
 
+    def test_lists_a_stale_row_whose_version_is_json_escaped(self, client, user, wrapped):
+        escaped = envelope(uuid.uuid4()).replace('svc-gcm-2', '\\u0073vc-gcm-2')
+        assert 'svc-gcm-2' not in escaped and json.loads(escaped)['v'] == 'svc-gcm-2'
+        row = self.item(user, escaped)
+        self.item(user, 'not an envelope \\u0073')
+        assert [i['id'] for i in client.get(STALE_URL).json()['items']] == [str(row.id)]
+
     def test_reads_the_key_id_as_the_browser_does_not_by_its_spacing(self, client, user, wrapped):
         spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',
                              'dek_id': str(wrapped.dek_id)}, separators=(', ', ':'))

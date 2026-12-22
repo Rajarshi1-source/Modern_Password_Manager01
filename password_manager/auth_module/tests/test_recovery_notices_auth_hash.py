@@ -725,6 +725,20 @@ class UnlockLockedAccountTests(TestCase):
         owners.refresh_from_db()
         self.assertEqual(owners.status, 'active')
 
+    def test_acknowledging_an_old_unlock_late_does_not_cost_the_owner_a_factor(self):
+        # The unlock's notice was lost, so the acknowledgement records one. A
+        # reset cancelled right after must not reach back to that unlock.
+        from auth_module.recovery_notice import acknowledge_exposure, unacknowledged_exposure
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=10))
+        owners = self._factor('recovery_key', age=timedelta(days=9))
+        self.assertEqual(acknowledge_exposure(self.user), 'done')
+        self.assertIsNone(unacknowledged_exposure(self.user))
+        self._lock()
+        self._unlock()
+        owners.refresh_from_db()
+        self.assertEqual(owners.status, 'active')
+
     def _lock_from_last_mail(self):
         from auth_module.recovery_notice import cancel_from_notice
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, mail.outbox[-1].body).group(1)))
