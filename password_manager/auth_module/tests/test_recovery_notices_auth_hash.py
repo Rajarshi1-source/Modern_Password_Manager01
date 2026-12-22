@@ -676,6 +676,20 @@ class UnlockLockedAccountTests(TestCase):
         self.assertEqual(enrolled.status, 'revoked')
         self.assertEqual(owners.status, 'active')
 
+    def test_a_factor_enrolled_after_a_replacement_nobody_was_told_of_is_revoked(self):
+        # The swap's notice was lost; the lock comes from the unlock's late one.
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        swapped = timezone.now() - timedelta(hours=2)
+        VaultWrappedDEK.objects.filter(user=self.user).update(key_replaced_at=swapped)
+        enrolled = self._factor('recovery_key', age=timedelta(hours=2) - timedelta(minutes=5))
+        link = create_notice(self.user, 'account_unlocked').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        self._unlock('--revoke-last-recovery-factor')
+        enrolled.refresh_from_db()
+        self.assertEqual(enrolled.status, 'revoked')
+
     def _lock_from_last_mail(self):
         from auth_module.recovery_notice import cancel_from_notice
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, mail.outbox[-1].body).group(1)))

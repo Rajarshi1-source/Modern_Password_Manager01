@@ -403,7 +403,8 @@ class TestStaleItems:
     def test_leaves_a_row_edited_since_it_was_read(self, client, user, wrapped):
         row = self.item(user, envelope(uuid.uuid4()))
         listed = client.get(STALE_URL).json()['items'][0]
-        row.encrypted_data = envelope(wrapped.dek_id)
+        # Still under an older key, so only the match on what was read protects it.
+        row.encrypted_data = envelope(uuid.uuid4())
         row.save()
         edited = row.encrypted_data
         r = client.post(STALE_URL, {'items': [{**listed, 'encrypted_data': envelope(wrapped.dek_id)}]},

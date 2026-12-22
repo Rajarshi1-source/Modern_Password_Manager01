@@ -314,7 +314,10 @@ class Command(BaseCommand):
             # Says nothing about vulnerabilities, so it leaves those fields alone,
             # and the version of a package a scan assessed: it was listed later,
             # and an upgrade in between would pair the old findings with it.
-            assessed = {*found, *(self.audited or ())}
+            # So does a finding kept from an earlier scan (the package was skipped
+            # by this one): it was made about the version stored with it.
+            assessed = {*found, *(self.audited or ()),
+                        *python.filter(has_vulnerabilities=True).values_list('name', flat=True)}
             for pkg in outdated:
                 defaults = {
                     'latest_version': pkg['latest_version'],

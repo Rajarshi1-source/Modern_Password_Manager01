@@ -143,6 +143,17 @@ class SaveResultsTests(TestCase):
         self.assertTrue(saved.has_vulnerabilities)
         self.assertEqual(saved.current_version, '1.0')
 
+    def test_a_finding_kept_for_a_skipped_package_keeps_its_version(self):
+        # Installed at 1.1 by now, but nothing has said 1.1 is vulnerable.
+        self.save(REPORT)
+        skipped = {'dependencies': [{'name': 'bad-pkg', 'skip_reason': 'not on PyPI'}]}
+        listed = [{'name': 'bad-pkg', 'version': '1.1', 'latest_version': '2.0'}]
+        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
+                cmd, 0, json.dumps(skipped if cmd[0] == 'pip-audit' else listed), '')):
+            call_command('check_dependencies', '--save', stdout=StringIO())
+        saved = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertEqual((saved.current_version, saved.has_vulnerabilities), ('1.0', True))
+
     def test_an_upgraded_package_is_no_longer_outdated(self):
         self.save(REPORT)
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(

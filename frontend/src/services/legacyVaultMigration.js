@@ -196,13 +196,14 @@ export async function migrateRemainingV2Items() {
   // can't double-rewrite the same items from two tabs.
   if (inFlightSweep) return inFlightSweep;
   inFlightSweep = (async () => {
-    let list;
+    // Without the list only the v2 pass is skipped: the retired-key pass below
+    // has a list of its own.
+    let list = [];
     try {
       list = await fetchAllVaultItems();
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn('legacyVaultMigration: could not list vault items:', err);
-      return { migratedCount: 0, totalCount: 0 };
     }
 
     let migratedCount = 0;
