@@ -33,5 +33,10 @@ class PrimaryReplicaRouterTests(TransactionTestCase):
             with self.subTest(label):  # get_model also catches a misspelt label
                 self.assertEqual(apps.get_model(label).objects.all().db, 'default')
 
+    def test_the_wrapped_vault_key_is_read_from_the_primary(self):
+        # A sign-in just after a replacement must not get the replaced key.
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        self.assertEqual(VaultWrappedDEK.objects.all().db, 'default')
+
     def test_writes_use_the_primary(self):
         self.assertEqual(PrimaryReplicaRouter().db_for_write(User), 'default')

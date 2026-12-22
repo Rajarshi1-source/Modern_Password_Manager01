@@ -256,6 +256,20 @@ async function retiredKeyFor(dekId) {
   return null;
 }
 
+// Opens an envelope that names no key with the replaced DEKs, newest first, or null.
+async function decryptWithRetiredKeys(params, ct) {
+  const retired = sessionRetiredKeys; // a lock during the walk replaces the live list
+  for (let i = retired.length - 1; i >= 0; i -= 1) {
+    const key = await retiredKeyFor(retired[i].dek_id);
+    try {
+      if (key) return await window.crypto.subtle.decrypt(params, key, ct);
+    } catch {
+      // Not this one's.
+    }
+  }
+  return null;
+}
+
 async function reimportNonExtractable(extractableKey) {
   const raw = await window.crypto.subtle.exportKey('raw', extractableKey);
   return window.crypto.subtle.importKey(
@@ -716,11 +730,17 @@ export async function decryptItem(payloadStr) {
     if (!key) return { _staleDek: true };
   }
   if (!key) throw new Error('Vault is locked.');
-  const buf = await window.crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: fromB64(parsed.iv) },
-    key,
-    fromB64(parsed.ct),
-  );
+  const params = { name: 'AES-GCM', iv: fromB64(parsed.iv) };
+  const ct = fromB64(parsed.ct);
+  let buf;
+  try {
+    buf = await window.crypto.subtle.decrypt(params, key, ct);
+  } catch (err) {
+    // encryptItem always names the key, but the item API takes an envelope that
+    // does not: it may be from before the key was replaced.
+    buf = parsed.dek_id ? null : await decryptWithRetiredKeys(params, ct);
+    if (!buf) throw err;
+  }
   return JSON.parse(new TextDecoder().decode(buf));
 }
 
