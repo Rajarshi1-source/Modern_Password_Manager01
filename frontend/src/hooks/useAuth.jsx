@@ -126,6 +126,10 @@ const subscribeTokenRefresh = (callback) => {
   refreshSubscribers.push(callback);
 };
 
+// The session a refresh was started for ended, or was replaced by another, while
+// the refresh was in flight: its answer must not touch the tokens stored now.
+class SessionChangedError extends Error {}
+
 const onTokenRefreshed = (newAccessToken) => {
   refreshSubscribers.forEach((callback) => callback(newAccessToken));
   refreshSubscribers = [];
@@ -174,6 +178,7 @@ const refreshAccessToken = async () => {
 
     const { access, refresh: newRefreshToken } = response.data;
 
+    if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
     storage.setAccessToken(access);
     if (newRefreshToken) {
       // If backend rotates refresh tokens
@@ -182,6 +187,7 @@ const refreshAccessToken = async () => {
 
     return access;
   } catch (error) {
+    if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
     // Refresh token invalid or expired
     storage.clearAll();
     throw error;
@@ -301,8 +307,12 @@ axios.interceptors.response.use(
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
         // Wait for token refresh to complete
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
           subscribeTokenRefresh((newAccessToken) => {
+            if (!newAccessToken) {
+              reject(error);
+              return;
+            }
             originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
             resolve(axios(originalRequest));
           });
@@ -321,6 +331,11 @@ axios.interceptors.response.use(
         return axios(originalRequest);
       } catch (refreshError) {
         isRefreshing = false;
+        if (refreshError instanceof SessionChangedError) {
+          // Only the requests that waited fail; the session signed in now stays.
+          onTokenRefreshed(null);
+          return Promise.reject(error);
+        }
         // Refresh failed → drop local auth state and redirect to
         // login. In cookie mode we deliberately DO NOT call
         // logoutWithCookie() here: the refresh failure may be the
