@@ -205,8 +205,6 @@ class Command(BaseCommand):
                         )
                     })
                 
-                self.stdout.write(self.style.SUCCESS(f'✅ Found {len(outdated)} outdated packages'))
-
                 uptodate = subprocess.run(
                     ['pip', 'list', '--uptodate', '--format', 'json'],
                     capture_output=True,
@@ -218,6 +216,8 @@ class Command(BaseCommand):
                                     for package in json.loads(uptodate.stdout)}
                     # Upgraded between the two calls: the later one is right.
                     outdated = [pkg for pkg in outdated if pkg['package'] not in self.current]
+
+                self.stdout.write(self.style.SUCCESS(f'✅ Found {len(outdated)} outdated packages'))
         
         except Exception as e:
             self.stdout.write(self.style.ERROR(f'Error checking outdated packages: {e}'))

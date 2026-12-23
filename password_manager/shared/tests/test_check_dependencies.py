@@ -191,7 +191,9 @@ class SaveResultsTests(TestCase):
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
                 cmd, 0, json.dumps(REPORT if cmd[0] == 'pip-audit' else OUTDATED), '')):
             # Both lists name bad-pkg; the --uptodate one was made later.
-            call_command('check_dependencies', '--save', stdout=StringIO())
+            out = StringIO()
+            call_command('check_dependencies', '--save', stdout=out)
+        self.assertIn('Found 0 outdated packages', out.getvalue())
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertEqual((saved.update_available, saved.latest_version), (False, None))
 
