@@ -288,6 +288,7 @@ test('the owner replaces the key after choosing another password in the email re
   await reset.fill('#reset-confirm', newPassword);
   await reset.getByRole('button', { name: 'Reset password' }).click();
   await reset.getByTestId('reset-password-done').waitFor({ timeout: 30000 });
+  await expect(reset.getByTestId('reset-replace-key-first')).toContainText('replace your vault key first');
 
   // The new password signs in but does not open the vault: the form needs both.
   const session = await signIn(browser, email, newPassword);
