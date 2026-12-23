@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { AxiosError } from 'axios';
 import './useAuth';
+import ApiService from '../services/api';
 
 const REFRESH_URL = '/api/auth/token/refresh/';
 const realAdapter = axios.defaults.adapter;
@@ -57,6 +58,19 @@ describe('a token refresh that outlives its session', () => {
     signIn('new');
     refresh(status, data);
     expect(await Promise.all(requests)).toEqual([401, 401]);
+    expect(stored()).toEqual(['new-access', 'new-refresh']);
+    expect(window.location.href).toBe('/vault');
+  });
+
+  it('leaves that session alone when the caller handles the error too', async () => {
+    const handled = (err) => { ApiService.handleError(err); return err.response.status; };
+    const first = axios.post('/api/a/').catch(handled);
+    await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+    const waiting = axios.get('/api/b/').catch(handled);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    signIn('new');
+    refresh(401, {});
+    expect(await Promise.all([first, waiting])).toEqual([401, 401]);
     expect(stored()).toEqual(['new-access', 'new-refresh']);
     expect(window.location.href).toBe('/vault');
   });

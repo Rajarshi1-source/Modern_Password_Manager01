@@ -310,6 +310,7 @@ axios.interceptors.response.use(
         return new Promise((resolve, reject) => {
           subscribeTokenRefresh((newAccessToken) => {
             if (!newAccessToken) {
+              originalRequest._noAuthRedirect = true;
               reject(error);
               return;
             }
@@ -333,6 +334,8 @@ axios.interceptors.response.use(
         isRefreshing = false;
         if (refreshError instanceof SessionChangedError) {
           // Only the requests that waited fail; the session signed in now stays.
+          // This 401 is the old session's: ApiService.handleError must not act on it.
+          originalRequest._noAuthRedirect = true;
           onTokenRefreshed(null);
           return Promise.reject(error);
         }
