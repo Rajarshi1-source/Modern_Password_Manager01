@@ -261,8 +261,8 @@
 # RENEWED 2026-12-22 (second renewal, PR #604), re-checked: pypi.org still lists
 # 0.19.2 as the newest release with no fixed version, `git grep` still finds no
 # ecdsa import and no EventWebhook use, and `pip show ecdsa` still names only
-# sendgrid. sendgrid is itself unused (no import, no setting), so removing it is
-# the permanent fix, tracked in issue #626.
+# sendgrid. sendgrid is itself unused (no import, no setting), so removing it, with
+# our own ecdsa floors and pins, is the permanent fix, tracked in issue #626.
 PYSEC-2026-1325 exp:2027-02-26
 
 # Twisted CVE-2026-106454 (IMAP wildcard ReDoS), the 2026-10-23 batch

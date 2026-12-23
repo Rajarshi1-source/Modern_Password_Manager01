@@ -555,9 +555,14 @@ location /api/ {
 
 ### Quick Rollback
 
-Once anyone has replaced a vault key, do not roll the backend back to a release without that
-feature (migration `auth_module/0027`): it does not return the retired keys, so items not yet
-moved to the new key cannot be read until you roll forward again. Fix forward instead.
+Once anyone has replaced a vault key, do not roll back to a release without that feature
+(migration `auth_module/0027`). Fix forward instead:
+
+- **Backend:** it does not return the retired keys, so items not yet moved to the new key cannot
+  be read until you roll forward again.
+- **Frontend (`vercel rollback`):** the current backend refuses it the key of any vault whose key
+  was replaced. With an older backend too, it opens an item not yet moved as an empty form, and
+  saving that loses the item for good.
 
 ```bash
 # Backend

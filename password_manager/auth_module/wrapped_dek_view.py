@@ -161,6 +161,14 @@ class VaultWrappedDEKView(APIView):
             row = VaultWrappedDEK.objects.get(user=request.user)
         except VaultWrappedDEK.DoesNotExist:
             return Response({'enrolled': False})
+        # A browser build from before key replacement opens an item still under a
+        # retired key as an empty form, and saving that loses the item for good. It
+        # never asks for the retired keys, so it gets no key at all until it reloads.
+        if row.retired_keys and 'retired_keys' not in request.query_params:
+            return Response(
+                {'error': 'This page is out of date. Reload it to open your vault.'},
+                status=409,
+            )
         return Response({
             'enrolled': True,
             'blob': row.blob,

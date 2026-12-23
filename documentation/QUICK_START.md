@@ -111,6 +111,7 @@ chmod +x scripts/setup_ml_training.sh
 
 ```bash
 cd password_manager
+source venv/bin/activate  # Windows: venv\Scripts\activate
 pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r ml_dark_web/requirements_ml_darkweb.txt
 python -m spacy download en_core_web_sm
