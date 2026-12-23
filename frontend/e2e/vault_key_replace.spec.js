@@ -5,7 +5,7 @@
  * The owner has an item and a recovery key -> support's unlock opens the warning
  * -> the key is replaced -> the next sign-in reads the item through the old key
  * and moves it to the new one -> a row restored from an old backup comes back
- * readable too -> the owner enrolls a new recovery key.
+ * readable too -> the owner enrolls a new recovery key and recovers with it.
  *
  * Needs a live Django backend on :8000. `manage.py shell` stands in for support's
  * unlock (its effects have tests in auth_module/tests) and reads what the server
@@ -86,12 +86,34 @@ async function enrollRecoveryKey(page, password) {
   await navigateInApp(page, '/recovery/key/enroll-v2');
   await page.getByTestId('rk-enroll-master-password').fill(password);
   await page.getByTestId('rk-enroll-start').click();
+  const key = await page.getByTestId('recovery-key-display').innerText();
   await page.getByTestId('rk-confirm-phrase').fill('I have saved this key');
   const save = page.getByTestId('rk-enroll-save');
   await expect(async () => {
     if (await save.isVisible()) await save.click({ timeout: 5000 });
     await expect(page.getByTestId('rk-enroll-success')).toBeVisible({ timeout: 15000 });
   }).toPass({ timeout: 60000 });
+  return key;
+}
+
+// `oldPage`: send what a page from before key replacement does.
+async function recoverWithKey(browser, { email, key, newPassword, oldPage = false }) {
+  const page = await (await browser.newContext()).newPage();
+  if (oldPage) {
+    await page.route('**/wrapped-dek/recover-rotate/', (route) => {
+      const { reads_retired_keys: _flag, ...body } = route.request().postDataJSON();
+      return route.continue({ postData: JSON.stringify(body) });
+    });
+  }
+  await page.goto(`${BASE_URL}/recovery/key/use-v2`);
+  await page.getByTestId('rk-use-username').fill(email);
+  await page.getByTestId('rk-use-input').fill(key);
+  await page.getByTestId('rk-use-recover').click();
+  await page.getByTestId('rk-use-new-password').fill(newPassword, { timeout: 30000 });
+  await page.getByTestId('rk-use-confirm-new-password').fill(newPassword);
+  const answer = page.waitForResponse('**/wrapped-dek/recover-rotate/', { timeout: 60000 });
+  await page.getByTestId('rk-use-set-password').click();
+  return (await answer).status();
 }
 
 async function addItem(page, name, website, itemPassword) {
@@ -207,7 +229,7 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   await expect(fresh.getByTestId('vault-exposure-password')).toHaveCount(0);
 
   // A new factor wraps the new key.
-  await enrollRecoveryKey(fresh, password);
+  const newKey = await enrollRecoveryKey(fresh, password);
   expect(serverState(email).active_factors).toEqual(['recovery_key']);
 
   // A row sealed under the old key, as a restored backup would bring back, is
@@ -216,5 +238,18 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   const afterRestore = await signIn(browser, email, password);
   await navigateInApp(afterRestore, '/');
   await expect(afterRestore.getByTestId('vault-item').filter({ hasText: 'Bank login' })).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => envelopeKey(serverState(email).rows[rowId]), { timeout: 60000 }).toBe(replaced.dek_id);
+
+  // Recovering with that factor, while a row is still under the old key: refused
+  // for a page that cannot read such a row, and nothing is lost for one that can.
+  restoreRow(rowId, before.rows[rowId].data);
+  const newPassword = 'NewMasterPw2!';
+  const { wrapped } = serverState(email);
+  expect(await recoverWithKey(browser, { email, key: newKey, newPassword, oldPage: true })).toBe(409);
+  expect(serverState(email).wrapped).toBe(wrapped);
+  expect(await recoverWithKey(browser, { email, key: newKey, newPassword })).toBe(200);
+  const recovered = await signIn(browser, email, newPassword);
+  await navigateInApp(recovered, '/');
+  await expect(recovered.getByTestId('vault-item').filter({ hasText: 'Bank login' })).toBeVisible({ timeout: 30000 });
   await expect.poll(() => envelopeKey(serverState(email).rows[rowId]), { timeout: 60000 }).toBe(replaced.dek_id);
 });

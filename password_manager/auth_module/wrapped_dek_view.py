@@ -37,7 +37,7 @@ from auth_module.recovery_notice import (
     notify as notify_recovery, parse_exposed_since, recovered_since, unacknowledged_exposure,
 )
 from auth_module.models import UserSalt
-from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK
+from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK, replaced_key_proof
 from auth_module.quantum_recovery_models import RecoveryAttempt, RecoveryAuditLog
 from auth_module.time_locked_models import TimeLockedRecovery
 from auth_module.login_verifier import (
@@ -506,6 +506,7 @@ class WrappedDEKRecoveryRotateView(APIView):
             or not dek_id_in
             or not isinstance(auth_hash_in, str)
             or len(auth_hash_in) != 64
+            or not auth_hash_in.isascii()  # compare_digest raises, only for a real account
             or not is_login_verifier(login_verifier)
             or new_auth_hash is None
         ):
@@ -616,13 +617,22 @@ class WrappedDEKRecoveryRotateView(APIView):
                 )
 
             # Constant-time comparison so a partial match doesn't
-            # leak timing information.
-            if not _hmac.compare_digest(
-                factor.auth_hash.lower(), auth_hash_in.lower(),
-            ):
+            # leak timing information. Either form: see stored_auth_hash.
+            stored = factor.auth_hash.lower()
+            if not (_hmac.compare_digest(stored, auth_hash_in.lower())
+                    or _hmac.compare_digest(stored, replaced_key_proof(auth_hash_in))):
                 return Response(
                     {'error': 'recovery target not found'},
                     status=404,
+                )
+
+            # After auth_hash, so a guesser learns nothing. As in
+            # VaultWrappedDEKView.get: a page from before key replacement would
+            # hold the new key and save over an item it cannot read.
+            if wrapped_row.retired_keys and request.data.get('reads_retired_keys') is not True:
+                return Response(
+                    {'error': 'This page is out of date. Reload it and start the recovery again.'},
+                    status=409,
                 )
 
             # After auth_hash, so only a holder of the secret sees this answer.

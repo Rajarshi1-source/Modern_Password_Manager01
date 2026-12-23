@@ -60,7 +60,7 @@ from auth_module.recovery_throttling import (
     RecoveryCompleteThrottle,
 )
 from auth_module.time_locked_models import TimeLockedRecovery, ServerHalfReleaseLog
-from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK
+from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK, stored_auth_hash
 from auth_module.quantum_recovery_models import RecoveryAuditLog
 from shared.client_ip import get_client_ip
 
@@ -363,7 +363,7 @@ class TimeLockedEnrollBundleView(APIView):
                 dek_id=wrapped.dek_id,
                 blob=blob,
                 factor_meta=factor_meta,
-                auth_hash=auth_hash,
+                auth_hash=stored_auth_hash(auth_hash, wrapped),
             )
 
             RecoveryAuditLog.objects.create(

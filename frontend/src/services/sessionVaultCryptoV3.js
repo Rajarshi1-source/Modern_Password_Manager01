@@ -594,6 +594,8 @@ export async function rewrapMasterPasswordFromRecovery({
       auth_hash: authHash,
       login_verifier: loginVerifier,
       new_auth_hash: newAuthHash,
+      // Refused without it once the key was replaced: see READS_RETIRED_KEYS.
+      reads_retired_keys: true,
       ...recoveryAttempt,
     });
   } catch (err) {

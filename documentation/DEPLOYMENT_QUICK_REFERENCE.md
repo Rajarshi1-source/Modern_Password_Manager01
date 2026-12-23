@@ -565,6 +565,7 @@ Once anyone has replaced a vault key, do not roll back to a release without that
 
 - **Backend:** it does not return the retired keys, and browsers refuse the key it sends for a
   vault whose key was replaced, so those vaults cannot be opened until you roll forward again.
+  It also refuses a recovery that uses a factor added after the replacement.
 - **Frontend (`vercel rollback`):** it cannot open a vault whose key was replaced, with either
   backend.
 
