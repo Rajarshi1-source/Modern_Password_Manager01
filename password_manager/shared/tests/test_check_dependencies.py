@@ -163,12 +163,27 @@ class SaveResultsTests(TestCase):
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertEqual((saved.current_version, saved.has_vulnerabilities), ('1.0', True))
 
+    def save_after_upgrade(self, uptodate):
+        audit = {'dependencies': [{'name': 'bad-pkg', 'version': '2.0', 'vulns': []}]}
+        out = StringIO()
+        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
+                cmd, 0, json.dumps(audit if cmd[0] == 'pip-audit'
+                                   else uptodate if '--uptodate' in cmd else []), '')):
+            call_command('check_dependencies', '--save', stdout=out)
+        return out.getvalue()
+
+    def test_an_unreachable_index_clears_no_update(self):
+        # pip then prints [] for both lists and exits 0.
+        self.save(REPORT)
+        out = self.save_after_upgrade([])
+        saved = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertEqual((saved.update_available, saved.latest_version), (True, '2.0'))
+        self.assertIn('Could not check for updates', out)
+        self.assertNotIn('No outdated packages', out)
+
     def test_an_upgraded_package_is_no_longer_outdated(self):
         self.save(REPORT)
-        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps({'dependencies': [{'name': 'bad-pkg', 'version': '2.0', 'vulns': []}]})
-                if cmd[0] == 'pip-audit' else '[]', '')):
-            call_command('check_dependencies', '--save', stdout=StringIO())
+        self.save_after_upgrade([{'name': 'Bad_Pkg', 'version': '2.0'}])
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertFalse(saved.update_available or saved.has_vulnerabilities)
         self.assertEqual(saved.current_version, '2.0')

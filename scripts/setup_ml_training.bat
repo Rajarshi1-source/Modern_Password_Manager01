@@ -19,6 +19,10 @@ REM Install dependencies
 echo Installing Python dependencies...
 REM An older environment may hold Safety, which needs filelock below 4
 pip uninstall -y safety
+if errorlevel 1 (
+    echo X Could not remove Safety. Remove it by hand or use a new virtual environment, then run this again
+    exit /b 1
+)
 pip install -r password_manager\ml_dark_web\requirements_ml_darkweb.txt
 if errorlevel 1 (
     echo X Error installing dependencies

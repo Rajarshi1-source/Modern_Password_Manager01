@@ -86,6 +86,7 @@ git pull origin main
 source venv/bin/activate
 
 # 4. Install dependencies
+pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r password_manager/requirements.txt
 
 # 5. Run migrations
@@ -296,6 +297,7 @@ jobs:
             cd /opt/password_manager
             git pull origin main
             source venv/bin/activate
+            pip uninstall -y safety
             pip install -r password_manager/requirements.txt
             cd password_manager
             python manage.py migrate

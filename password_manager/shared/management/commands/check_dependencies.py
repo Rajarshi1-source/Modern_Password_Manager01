@@ -178,8 +178,10 @@ class Command(BaseCommand):
         self.stdout.write('Checking for outdated packages...')
         
         outdated = []
-        # Only a completed check may clear an earlier "update available".
-        self.outdated_checked = False
+        # Packages the index confirms are at their latest version. pip leaves a package it
+        # could not look up out of both lists and still exits 0, so missing from the
+        # outdated list proves nothing.
+        self.current = set()
         
         try:
             result = subprocess.run(
@@ -203,8 +205,17 @@ class Command(BaseCommand):
                         )
                     })
                 
-                self.outdated_checked = True
                 self.stdout.write(self.style.SUCCESS(f'✅ Found {len(outdated)} outdated packages'))
+
+                uptodate = subprocess.run(
+                    ['pip', 'list', '--uptodate', '--format', 'json'],
+                    capture_output=True,
+                    text=True,
+                    timeout=60
+                )
+                if uptodate.returncode == 0 and uptodate.stdout:
+                    self.current = {canonicalize_name(package['name'])
+                                    for package in json.loads(uptodate.stdout)}
         
         except Exception as e:
             self.stdout.write(self.style.ERROR(f'Error checking outdated packages: {e}'))
@@ -262,8 +273,10 @@ class Command(BaseCommand):
                     self.stdout.write(f"  {pkg['package']}: {pkg['current_version']} → {pkg['latest_version']}")
             
             self.stdout.write('')
+        elif self.current:
+            self.stdout.write(self.style.SUCCESS('✅ No outdated packages found!\n'))
         else:
-            self.stdout.write(self.style.SUCCESS('✅ All packages are up to date!\n'))
+            self.stdout.write(self.style.WARNING('⚠ Could not check for updates (is the package index reachable?)\n'))
         
         self.stdout.write('='*80 + '\n')
     
@@ -296,10 +309,8 @@ class Command(BaseCommand):
                                    'vulnerability_details']
                     row.last_checked = now
                     row.save(update_fields=[*fields, 'last_checked'])
-            if self.outdated_checked:
-                python.filter(update_available=True).exclude(
-                    name__in=[pkg['package'] for pkg in outdated]).update(
-                    update_available=False, latest_version=None, last_checked=now)
+            python.filter(update_available=True, name__in=list(self.current)).update(
+                update_available=False, latest_version=None, last_checked=now)
             for name, vulns in found.items():
                 DependencyVersion.objects.update_or_create(
                     name=name, ecosystem='python',
