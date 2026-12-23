@@ -48,6 +48,9 @@ const WRAPPED_DEK_IV_BYTES = 12;
 const WRAPPED_DEK_KEY_BYTES = 32 + 16; // AES-256 raw key + AES-GCM tag
 
 const WRAPPED_DEK_URL = '/api/auth/vault/wrapped-dek/';
+// Says this build reads items under a replaced key. Once a key was replaced, the
+// server gives the vault key to no build that does not say so.
+const READS_RETIRED_KEYS = { params: { retired_keys: 1 } };
 // Anonymous post-recovery rotation endpoint. The recovery pages run
 // while the user is NOT yet authenticated (they forgot the master
 // password), so they cannot PUT to the IsAuthenticated WRAPPED_DEK_URL.
@@ -305,7 +308,7 @@ export async function enrollWithMasterPassword(masterPassword) {
 }
 
 export async function unlockWithMasterPassword(masterPassword) {
-  const { data } = await axios.get(WRAPPED_DEK_URL);
+  const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
   if (!data.enrolled) {
     throw new Error('NOT_ENROLLED');
   }
@@ -320,7 +323,7 @@ export async function unlockWithMasterPassword(masterPassword) {
 
 export async function changeMasterPassword(oldPassword, newPassword) {
   if (!sessionDEK) throw new Error('Vault is locked.');
-  const { data } = await axios.get(WRAPPED_DEK_URL);
+  const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
   const dekX = await unwrapDEK(data.blob, oldPassword, { extractable: true });
   const saltBytes = randomBytes(16);
   const kek = await deriveKEK(newPassword, saltBytes);
@@ -436,7 +439,7 @@ export async function replaceVaultKey(masterPassword, username, exposedSince) {
  */
 export async function enrollRecoveryFactor({ factorType, secret, meta = {}, masterPassword }) {
   if (!sessionDEKId) throw new Error('Vault is locked.');
-  const { data } = await axios.get(WRAPPED_DEK_URL);
+  const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
   const dekX = await unwrapDEK(data.blob, masterPassword, { extractable: true });
   const saltBytes = randomBytes(16);
   const kek = await deriveKEK(secret, saltBytes);
@@ -469,7 +472,7 @@ export async function enrollRecoveryFactor({ factorType, secret, meta = {}, mast
  */
 export async function buildRecoveryFactorEnvelope({ secret, masterPassword }) {
   if (!sessionDEKId) throw new Error('Vault is locked.');
-  const { data } = await axios.get(WRAPPED_DEK_URL);
+  const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
   const dekX = await unwrapDEK(data.blob, masterPassword, { extractable: true });
   const saltBytes = randomBytes(16);
   const kek = await deriveKEK(secret, saltBytes);
@@ -724,6 +727,7 @@ export async function decryptItem(payloadStr) {
   ) {
     return { _legacyPlaintext: true };
   }
+  const generation = sessionGeneration;
   let key = sessionDEK;
   if (parsed.dek_id && sessionDEKId && parsed.dek_id !== sessionDEKId) {
     key = await retiredKeyFor(parsed.dek_id);
@@ -741,6 +745,8 @@ export async function decryptItem(payloadStr) {
     buf = parsed.dek_id ? null : await decryptWithRetiredKeys(params, ct);
     if (!buf) throw err;
   }
+  // Signed out, or signed in as someone else, meanwhile: not this session's to see.
+  if (generation !== sessionGeneration) throw new Error('Vault is locked.');
   return JSON.parse(new TextDecoder().decode(buf));
 }
 

@@ -125,7 +125,16 @@ class TestReplaceKey:
         old_id = wrapped.dek_id
         client.post(REPLACE_URL, body(wrapped), format='json')
         cache.clear()
-        assert client.get(WRAPPED_URL).json()['retired_keys'] == [retired(old_id)]
+        assert client.get(WRAPPED_URL, {'retired_keys': 1}).json()['retired_keys'] == [retired(old_id)]
+
+    def test_a_browser_that_cannot_read_retired_keys_gets_no_key(self, client, wrapped, exposed):
+        assert client.get(WRAPPED_URL).json()['enrolled'] is True  # nothing replaced yet
+        client.post(REPLACE_URL, body(wrapped), format='json')
+        cache.clear()
+        r = client.get(WRAPPED_URL)
+        assert r.status_code == 409
+        # Not "not enrolled" either: that browser would then enroll a key of its own.
+        assert set(r.json()) == {'error'}
 
     def test_refused_without_an_open_exposure_warning(self, client, user, wrapped):
         # Before support's unlock, whoever completed the recovery may hold the

@@ -24,10 +24,15 @@ REPORT = {
 OUTDATED = [{'name': 'bad-pkg', 'version': '1.0', 'latest_version': '2.0'}]
 
 
+def outdated_only(cmd, listed):
+    """What pip prints when every package in ``listed`` is outdated."""
+    return json.dumps([] if '--uptodate' in cmd else listed)
+
+
 def fake_run(audit, safety=FileNotFoundError('safety')):
     def run(cmd, **kwargs):
         result = {'pip-audit': audit, 'safety': safety}.get(
-            cmd[0], CompletedProcess(cmd, 0, json.dumps(OUTDATED), ''))
+            cmd[0], CompletedProcess(cmd, 0, outdated_only(cmd, OUTDATED), ''))
         if isinstance(result, Exception):
             raise result
         return result
@@ -138,7 +143,7 @@ class SaveResultsTests(TestCase):
         listed = [{'name': 'bad-pkg', 'version': '1.1', 'latest_version': '2.0'},
                   {'name': 'safe-pkg', 'version': '1.1', 'latest_version': '2.0'}]
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps(REPORT) if cmd[0] == 'pip-audit' else json.dumps(listed), '')):
+                cmd, 0, json.dumps(REPORT) if cmd[0] == 'pip-audit' else outdated_only(cmd, listed), '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
         bad = DependencyVersion.objects.get(name='bad-pkg')
         self.assertEqual((bad.current_version, bad.latest_version, bad.has_vulnerabilities),
@@ -158,7 +163,7 @@ class SaveResultsTests(TestCase):
         skipped = {'dependencies': [{'name': 'bad-pkg', 'skip_reason': 'not on PyPI'}]}
         listed = [{'name': 'bad-pkg', 'version': '1.1', 'latest_version': '2.0'}]
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps(skipped if cmd[0] == 'pip-audit' else listed), '')):
+                cmd, 0, json.dumps(skipped) if cmd[0] == 'pip-audit' else outdated_only(cmd, listed), '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertEqual((saved.current_version, saved.has_vulnerabilities), ('1.0', True))
@@ -181,6 +186,15 @@ class SaveResultsTests(TestCase):
         self.assertIn('Could not check for updates', out)
         self.assertNotIn('No outdated packages', out)
 
+    def test_a_package_upgraded_between_the_two_lists_is_current(self):
+        self.save(REPORT)
+        with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
+                cmd, 0, json.dumps(REPORT if cmd[0] == 'pip-audit' else OUTDATED), '')):
+            # Both lists name bad-pkg; the --uptodate one was made later.
+            call_command('check_dependencies', '--save', stdout=StringIO())
+        saved = DependencyVersion.objects.get(name='bad-pkg')
+        self.assertEqual((saved.update_available, saved.latest_version), (False, None))
+
     def test_an_upgraded_package_is_no_longer_outdated(self):
         self.save(REPORT)
         self.save_after_upgrade([{'name': 'Bad_Pkg', 'version': '2.0'}])
@@ -193,7 +207,7 @@ class SaveResultsTests(TestCase):
             {'id': 'CVE-2', 'fix_versions': [], 'aliases': [], 'description': ''}]}]}
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
                 cmd, 1 if cmd[0] == 'pip-audit' else 0, json.dumps(report) if cmd[0] == 'pip-audit'
-                else json.dumps([{'name': 'PyJWT', 'version': '1.0', 'latest_version': '2.0'}]), '')):
+                else outdated_only(cmd, [{'name': 'PyJWT', 'version': '1.0', 'latest_version': '2.0'}]), '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
         saved = DependencyVersion.objects.get()
         self.assertEqual(saved.name, 'pyjwt')

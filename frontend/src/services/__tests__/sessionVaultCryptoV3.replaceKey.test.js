@@ -323,6 +323,22 @@ describe('re-encrypting rows at sign-in', () => {
     expect(await migrate()).toEqual({ migratedCount: 1, totalCount: 0 });
   });
 
+  it('tells the server that it reads retired keys whenever it asks for the vault key', async () => {
+    vi.mocked(axios.get).mockClear();
+    await signIn();
+    expect(axios.get).toHaveBeenCalledWith(
+      '/api/auth/vault/wrapped-dek/', { params: { retired_keys: 1 } });
+  });
+
+  it('gives back nothing from a read that outlives its session', async () => {
+    const old = await v3.encryptItem({ secret: 'old' });
+    await replace(SECOND_ID);
+    await signIn();
+    const read = v3.decryptItem(old);
+    v3.clearSessionKey();
+    await expect(read).rejects.toThrow('Vault is locked.');
+  });
+
   it('leaves an unreadable row alone and carries on', async () => {
     const good = await v3.encryptItem({ secret: 'good' });
     await replace(SECOND_ID);
