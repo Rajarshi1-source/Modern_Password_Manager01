@@ -17,7 +17,7 @@ Behavioral Recovery is a revolutionary password recovery mechanism that uses **A
 #### Backend
 ```bash
 cd password_manager
-pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
+pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r requirements.txt
 # Includes: transformers>=4.35.0, torch>=2.1.0
 ```

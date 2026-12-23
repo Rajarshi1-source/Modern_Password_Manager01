@@ -983,8 +983,8 @@ jobs:
           echo "KUBECONFIG=${RUNNER_TEMP}/kubeconfig" >> "$GITHUB_ENV"
 
       # Not refused here when a vault key has been replaced: only a target without
-      # auth_module/0027 is a problem (items not yet moved cannot be read until it is
-      # rolled forward; nothing is lost), and a check on every rollback would also
+      # auth_module/0027 is a problem (a vault whose key was replaced cannot be opened
+      # until it is rolled forward; nothing is lost), and a check on every rollback would also
       # stop the safe ones, or fail when the backend it asks is the one that is down.
       - name: Rollback deployments
         run: |

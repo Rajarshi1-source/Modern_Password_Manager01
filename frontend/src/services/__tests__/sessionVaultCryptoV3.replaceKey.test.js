@@ -197,6 +197,26 @@ describe('replaceVaultKey', () => {
     expect(v3.hasSessionKey()).toBe(true);
   });
 
+  it('does not retry a refused request on a session signed in since', async () => {
+    let refused;
+    const sends = [];
+    vi.mocked(axios.post).mockImplementationOnce(async (_url, body, config) => {
+      // As axios does on every send, the retry after a refresh included.
+      const send = () => sends.push(config.transformRequest.reduce((data, fn) => fn(data), body));
+      send();
+      await new Promise((resolve) => { refused = resolve; });
+      return send();
+    });
+    const pending = v3.replaceVaultKey(PASSWORD, USERNAME);
+    await vi.waitFor(() => expect(refused).toBeTypeOf('function'));
+    v3.clearSessionKey(); // signed out...
+    await signIn(); // ...and in again, before the 401 arrives
+    refused();
+    await expect(pending).rejects.toThrow('Nothing was replaced');
+    expect(sends).toHaveLength(1);
+    expect(v3.hasSessionKey()).toBe(true);
+  });
+
   it('leaves a session signed in meanwhile alone', async () => {
     let answer;
     vi.mocked(axios.post).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));

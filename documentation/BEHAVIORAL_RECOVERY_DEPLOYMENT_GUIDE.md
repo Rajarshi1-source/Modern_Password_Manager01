@@ -35,7 +35,7 @@
 cd password_manager
 
 # Install Python packages
-pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
+pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r requirements.txt
 
 # Verify new packages installed

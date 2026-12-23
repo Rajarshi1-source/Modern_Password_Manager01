@@ -94,7 +94,7 @@ sudo make install
 ### Python Packages
 
 ```bash
-pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
+pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt
 pip install gunicorn daphne channels-redis
 ```
@@ -555,10 +555,11 @@ Create `deploy.sh`:
 
 ```bash
 #!/bin/bash
+set -e  # stop at the first step that fails
 cd /opt/password_manager
 git pull origin main
 source /opt/venv/bin/activate
-pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
+pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py collectstatic --noinput

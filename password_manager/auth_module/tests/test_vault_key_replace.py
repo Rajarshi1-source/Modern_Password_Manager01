@@ -90,7 +90,7 @@ class TestReplaceKey:
         wrapped.refresh_from_db()
         assert wrapped.dek_id != old_id
         assert str(wrapped.dek_id) == r.json()['dek_id']
-        assert wrapped.blob == NEW_BLOB
+        assert wrapped.blob == {**NEW_BLOB, 'v': 'wdek-2'}
         assert wrapped.retired_keys == [retired(old_id)]
         assert wrapped.key_replaced_at is not None
 
@@ -269,6 +269,25 @@ class TestReplaceKey:
         assert c.post(REPLACE_URL, body(wrapped), format='json').status_code == 403
         wrapped.refresh_from_db()
         assert wrapped.blob == OLD_BLOB
+
+    def test_a_release_from_before_replacement_gets_no_usable_envelope(self, client, wrapped, exposed):
+        # That release returns the stored blob as it is, and browsers open 'wdek-1' only.
+        assert client.post(REPLACE_URL, body(wrapped), format='json').status_code == 200
+        served = client.get(WRAPPED_URL, {'retired_keys': 1}).json()
+        assert served['blob'] == NEW_BLOB
+        changed = {**NEW_BLOB, 'salt': 'newer'}  # a master-password change keeps it so
+        r = client.put(WRAPPED_URL, {'blob': changed, 'dek_id': served['dek_id']}, format='json')
+        assert r.status_code == 200
+        wrapped.refresh_from_db()
+        assert wrapped.blob == {**changed, 'v': 'wdek-2'}
+        assert client.get(WRAPPED_URL, {'retired_keys': 1}).json()['blob'] == changed
+
+    def test_a_vault_never_replaced_is_stored_as_sent(self, client, wrapped):
+        changed = {**OLD_BLOB, 'salt': 'newer'}
+        r = client.put(WRAPPED_URL, {'blob': changed, 'dek_id': str(wrapped.dek_id)}, format='json')
+        assert r.status_code == 200
+        wrapped.refresh_from_db()
+        assert wrapped.blob == changed
 
     def test_ends_a_session_issued_in_the_same_second(self, client, user, wrapped, exposed):
         now = timezone.now().replace(microsecond=900000)
@@ -511,3 +530,17 @@ def test_the_migration_is_not_reversed_after_a_replacement(user, wrapped):
     VaultWrappedDEK.objects.filter(pk=wrapped.pk).update(key_replaced_at=timezone.now())
     with pytest.raises(RuntimeError, match='cannot be reversed'):
         guard(apps, None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_stale_acknowledgement_reads_the_new_warning_from_the_primary(client):
+    # shared.db_router sends reads outside a transaction to a replica that may lag.
+    from django.db import connection
+    seen = []
+    with patch('auth_module.recovery_notice_views.acknowledge_exposure', return_value='stale'), \
+            patch('auth_module.recovery_notice_views.unacknowledged_exposure',
+                  side_effect=lambda user: seen.append(connection.in_atomic_block)):
+        r = client.post('/api/auth/recovery-notices/acknowledge-exposure/',
+                        {'exposed_since': timezone.now().isoformat()}, format='json')
+    assert r.status_code == 409
+    assert seen == [True]

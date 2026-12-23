@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase
 
+from shared.management.commands.check_dependencies import Command
 from shared.models import DependencyVersion
 
 RUN = 'shared.management.commands.check_dependencies.subprocess.run'
@@ -88,7 +89,6 @@ class CheckDependenciesTests(SimpleTestCase):
         self.assertIn('no fix above 3.0.0 for CVE-C', out.getvalue())
 
     def test_severity_does_not_read_rce_in_resource(self):
-        from shared.management.commands.check_dependencies import Command
         for description, severity in (
                 ('Denial of service through resource exhaustion', 'MEDIUM'),
                 ('Pre-auth RCE in the parser', 'CRITICAL'),
@@ -203,6 +203,23 @@ class SaveResultsTests(TestCase):
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertFalse(saved.update_available or saved.has_vulnerabilities)
         self.assertEqual(saved.current_version, '2.0')
+
+    def test_a_clean_package_takes_the_uptodate_version_when_not_audited(self):
+        # pip-audit fails and Safety finds nothing: no scan says which version is installed.
+        for name, vulnerable in (('safe-pkg', False), ('bad-pkg', True)):
+            DependencyVersion.objects.create(name=name, ecosystem='python', current_version='1.0',
+                                             update_available=True, latest_version='2.0',
+                                             has_vulnerabilities=vulnerable)
+        with patch.object(Command, 'check_vulnerabilities', autospec=True,
+                          side_effect=lambda self: setattr(self, 'audited', None) or []), \
+                patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(cmd, 0, json.dumps([
+                    {'name': 'Safe_Pkg', 'version': '2.0'}, {'name': 'bad-pkg', 'version': '2.0'},
+                ] if '--uptodate' in cmd else []), '')):
+            call_command('check_dependencies', '--save', stdout=StringIO())
+        saved = {row.name: row for row in DependencyVersion.objects.all()}
+        self.assertEqual(saved['safe-pkg'].current_version, '2.0')
+        self.assertEqual(saved['bad-pkg'].current_version, '1.0')  # its kept finding is about 1.0
+        self.assertFalse(saved['safe-pkg'].update_available or saved['bad-pkg'].update_available)
 
     def test_spellings_of_one_package_share_a_record(self):
         report = {'dependencies': [{'name': 'PyJWT', 'version': '1.0', 'vulns': [
