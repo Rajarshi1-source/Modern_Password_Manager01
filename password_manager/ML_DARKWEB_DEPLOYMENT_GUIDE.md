@@ -558,6 +558,7 @@ Create `deploy.sh`:
 cd /opt/password_manager
 git pull origin main
 source /opt/venv/bin/activate
+pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py collectstatic --noinput

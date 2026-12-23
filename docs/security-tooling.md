@@ -119,7 +119,8 @@ three checks so none of that depends on someone remembering:
    with each other: an exact pin that another file's floor or cap refuses, such
    as a lock file left behind when a security floor went up. It only reads the
    files, so run it before pushing:
-   `python .github/scripts/check_requirement_files.py`. Accepted disagreements
+   `python .github/scripts/check_requirement_files.py` (it needs the `packaging`
+   package: `pip install packaging`). Accepted disagreements
    are listed in the script with their reason, and one that no longer applies
    fails the check.
 
