@@ -26,6 +26,7 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.settings import api_settings
 
@@ -116,6 +117,20 @@ class FamilyLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
     Drop-in replacement — just set in SIMPLE_JWT config:
         'TOKEN_OBTAIN_SERIALIZER': 'auth_module.token_family.FamilyLimitedTokenObtainPairSerializer'
     """
+
+    @classmethod
+    def get_token(cls, user):
+        """Issue under the account lock ``revoke_sessions`` takes, so this
+        sign-in is either ended by a revocation or starts after its cutoff.
+        The password was checked before the lock (hashing is slow, and a
+        failure's own records must not roll back), so one replaced while
+        this waited is refused here."""
+        with transaction.atomic():
+            lock_sessions(user.pk)
+            if not get_user_model().objects.filter(pk=user.pk, password=user.password).exists():
+                raise AuthenticationFailed(
+                    cls.default_error_messages['no_active_account'], 'no_active_account')
+            return super().get_token(user)
 
     def validate(self, attrs):
         # An account still on its master password switches to the login

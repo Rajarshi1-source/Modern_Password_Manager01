@@ -41,6 +41,9 @@ This module implements a comprehensive ML-based dark web monitoring system that 
 ### 1. Installation
 
 ```bash
+# Activate the application's virtual environment (adjust the path to yours)
+source venv/bin/activate  # Windows: venv\Scripts\activate
+
 # Navigate to project directory
 cd password_manager
 

@@ -11,7 +11,8 @@ echo.
 REM Step 1: Backend Dependencies
 echo [1/6] Installing backend dependencies...
 cd password_manager
-pip install -r requirements.txt
+REM An older environment may hold Safety, which needs filelock below 4
+pip uninstall -y safety && pip install -r requirements.txt
 
 if %ERRORLEVEL% EQU 0 (
     echo [√] Backend dependencies installed

@@ -73,6 +73,21 @@ Backend:
 
 ## ⚡ Quick Deployment Commands
 
+Deploy the frontend first, or both together: the backend refuses an older frontend the key of a
+vault whose key was replaced, so its users could not open that vault until the frontend is out.
+
+### Frontend Deployment
+```bash
+# 1. Navigate to frontend
+cd frontend
+
+# 2. Deploy to Vercel
+vercel --prod
+
+# OR for Netlify
+netlify deploy --prod --dir=dist
+```
+
 ### Backend Deployment
 ```bash
 # 1. SSH into server
@@ -98,18 +113,6 @@ python manage.py collectstatic --noinput
 
 # 7. Restart services
 sudo supervisorctl restart all
-```
-
-### Frontend Deployment
-```bash
-# 1. Navigate to frontend
-cd frontend
-
-# 2. Deploy to Vercel
-vercel --prod
-
-# OR for Netlify
-netlify deploy --prod --dir=dist
 ```
 
 ---
@@ -293,6 +296,7 @@ jobs:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          # When a release changes both, let the frontend workflow below finish first.
           script: |
             cd /opt/password_manager
             git pull origin main

@@ -18,7 +18,8 @@ NC='\033[0m' # No Color
 # Step 1: Backend Dependencies
 echo -e "${BLUE}[1/6] Installing backend dependencies...${NC}"
 cd password_manager
-pip install -r requirements.txt
+# An older environment may hold Safety, which needs filelock<4
+pip uninstall -y safety && pip install -r requirements.txt
 
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}✓ Backend dependencies installed${NC}"
