@@ -12,7 +12,12 @@ REM Step 1: Backend Dependencies
 echo [1/6] Installing backend dependencies...
 cd password_manager
 REM An older environment may hold Safety, which needs filelock below 4
-pip uninstall -y safety && pip install -r requirements.txt
+pip --require-virtualenv uninstall -y safety
+if errorlevel 1 (
+    echo [!] Activate the application's virtual environment, then run this again
+    exit /b 1
+)
+pip install -r requirements.txt
 
 if %ERRORLEVEL% EQU 0 (
     echo [√] Backend dependencies installed

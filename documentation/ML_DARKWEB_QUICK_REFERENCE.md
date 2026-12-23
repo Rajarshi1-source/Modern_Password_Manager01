@@ -4,9 +4,17 @@
 
 ### Setup (First Time)
 ```bash
-# Install dependencies
-pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
-pip install -r ml_dark_web/requirements_ml_darkweb.txt
+cd password_manager
+
+# Create the application's virtual environment (skip if it exists), activate it and
+# install into it; stops at the first step that fails.
+# Windows (cmd): the same lines, with `call venv\Scripts\activate.bat` for the `source` line
+# and ^ for each trailing \
+# An older environment may hold Safety, which needs filelock<4.
+python -m venv venv && \
+source venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r requirements.txt -r ml_dark_web/requirements_ml_darkweb.txt
 
 # Run migrations
 python manage.py migrate ml_dark_web

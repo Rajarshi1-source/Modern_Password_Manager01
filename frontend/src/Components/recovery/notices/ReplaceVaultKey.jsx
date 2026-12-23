@@ -12,6 +12,7 @@ export default function ReplaceVaultKey({
   username, exposedSince, disabled = false, onBusyChange, onReplaced, onNewerExposure,
 }) {
   const [password, setPassword] = useState('');
+  const [previous, setPrevious] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,7 +23,7 @@ export default function ReplaceVaultKey({
     onBusyChange?.(true);
     setError('');
     try {
-      const { current } = await replaceVaultKey(password, username, exposedSince);
+      const { current } = await replaceVaultKey(password, username, exposedSince, previous || undefined);
       // Not when the tab has signed in again meanwhile: signing out is for the session that asked.
       if (current !== false) await onReplaced?.();
     } catch (err) {
@@ -35,6 +36,7 @@ export default function ReplaceVaultKey({
       setError(data.error || data.detail || err?.message || 'Could not replace the vault key.');
     } finally {
       setPassword('');
+      setPrevious('');
       setBusy(false);
       onBusyChange?.(false);
     }
@@ -59,6 +61,17 @@ export default function ReplaceVaultKey({
         value={password}
         onChange={(event) => setPassword(event.target.value)}
         required
+      />
+      <label htmlFor="replace-vault-key-previous">
+        Previous master password, only if you changed it by email reset. Your vault still
+        opens with that one; afterwards it opens with the one above.
+      </label>
+      <input
+        id="replace-vault-key-previous"
+        type="password"
+        autoComplete="off"
+        value={previous}
+        onChange={(event) => setPrevious(event.target.value)}
       />
       <button type="submit" disabled={disabled || busy || !password}>
         {busy ? 'Replacing…' : 'Replace vault key'}

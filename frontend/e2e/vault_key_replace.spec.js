@@ -58,6 +58,17 @@ create_notice(u, 'account_unlocked', send_email=False)
 print(json.dumps(True))
 `);
 
+// The path of the emailed link (auth_module.tasks.send_password_reset_email).
+const resetLink = (email) => django(`
+import json
+from django.contrib.auth.models import User
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from auth_module.views import password_reset_token_generator
+u = User.objects.get(username=${JSON.stringify(email)})
+print(json.dumps(f'/reset-password/{urlsafe_base64_encode(force_bytes(u.pk))}/{password_reset_token_generator.make_token(u)}'))
+`);
+
 const restoreRow = (id, encryptedData) => django(`
 import json
 from vault.models.vault_models import EncryptedVaultItem
@@ -251,5 +262,48 @@ test('the owner replaces the vault key without losing an item', async ({ browser
   const recovered = await signIn(browser, email, newPassword);
   await navigateInApp(recovered, '/');
   await expect(recovered.getByTestId('vault-item').filter({ hasText: 'Bank login' })).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => envelopeKey(serverState(email).rows[rowId]), { timeout: 60000 }).toBe(replaced.dek_id);
+});
+
+test('the owner replaces the key after choosing another password in the email reset', async ({ browser }) => {
+  test.setTimeout(240000);
+  const password = 'TestPassword123!';
+  const newPassword = 'AfterTheReset456!';
+  const owner = await (await browser.newContext()).newPage();
+  const { email } = await signupAndLogin(owner, { baseUrl: BASE_URL, emailPrefix: 'key-reset', password });
+  // A factor's enrollment waits for the vault key, so the item below is sealed under it.
+  await enrollRecoveryKey(owner, password);
+  await navigateInApp(owner, '/');
+  await addItem(owner, 'Bank login', 'https://bank.example.com', 'item-secret');
+  await expect.poll(() => Object.keys(serverState(email).rows).length, { timeout: 30000 }).toBe(1);
+  const before = serverState(email);
+  const [rowId] = Object.keys(before.rows);
+  expect(envelopeKey(before.rows[rowId])).toBe(before.dek_id);
+
+  openExposureWarning(email);
+  const reset = await (await browser.newContext()).newPage();
+  await reset.goto(`${BASE_URL}${resetLink(email)}`);
+  await reset.fill('#reset-username', email);
+  await reset.fill('#reset-password', newPassword);
+  await reset.fill('#reset-confirm', newPassword);
+  await reset.getByRole('button', { name: 'Reset password' }).click();
+  await reset.getByTestId('reset-password-done').waitFor({ timeout: 30000 });
+
+  // The new password signs in but does not open the vault: the form needs both.
+  const session = await signIn(browser, email, newPassword);
+  await session.getByTestId('vault-exposure-banner').getByRole('link').click({ timeout: 30000 });
+  await expect(async () => {
+    await session.getByLabel('Master password', { exact: true }).fill(newPassword);
+    await session.getByLabel(/^Previous master password/).fill(password);
+    await session.getByRole('button', { name: 'Replace vault key' }).click();
+    await expect(session.getByTestId('replace-vault-key-done')).toBeVisible({ timeout: 20000 });
+  }).toPass({ timeout: 90000 });
+  const replaced = serverState(email);
+  expect(replaced.retired).toEqual([before.dek_id]);
+
+  // The new password alone now opens the vault, the old item included.
+  const fresh = await signIn(browser, email, newPassword);
+  await navigateInApp(fresh, '/');
+  await expect(fresh.getByTestId('vault-item').filter({ hasText: 'bank.example.com' })).toBeVisible({ timeout: 30000 });
   await expect.poll(() => envelopeKey(serverState(email).rows[rowId]), { timeout: 60000 }).toBe(replaced.dek_id);
 });

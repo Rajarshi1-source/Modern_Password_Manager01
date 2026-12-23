@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import axios from 'axios';
+import { deriveLoginVerifier } from '../loginVerifier';
 
 vi.mock('argon2-browser', () => ({
   ArgonType: { Argon2id: 2 },
@@ -232,6 +233,30 @@ describe('replaceVaultKey', () => {
   it('refuses on a locked vault', async () => {
     v3.clearSessionKey();
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('Vault is locked.');
+  });
+
+  it('replaces a key still under the password from before an email reset', async () => {
+    const sealed = await v3.encryptItem({ secret: 'old row' });
+    // Signed in with the new password, which does not open the vault.
+    v3.clearSessionKey();
+    const answer = { data: { enrolled: true, ...server } };
+    vi.mocked(axios.get).mockResolvedValueOnce(answer).mockResolvedValueOnce(answer);
+    await expect(v3.replaceVaultKey('after-reset', USERNAME, 't', 'wrong')).rejects.toThrow('Incorrect password');
+    expect(axios.post).not.toHaveBeenCalled();
+
+    vi.mocked(axios.post).mockResolvedValueOnce({ data: { dek_id: SECOND_ID } });
+    await v3.replaceVaultKey('after-reset', USERNAME, 't', PASSWORD);
+    const sent = vi.mocked(axios.post).mock.calls.at(-1)[1];
+    expect(sent.dek_id).toBe(FIRST_ID);
+    expect(sent.login_verifier).toBe(await deriveLoginVerifier('after-reset', USERNAME));
+    expect(JSON.stringify(sent)).not.toContain(PASSWORD);
+    expect(JSON.stringify(sent)).not.toContain('after-reset');
+
+    // From now on the sign-in password opens the vault, old items included.
+    vi.mocked(axios.get).mockResolvedValueOnce(
+      { data: { enrolled: true, blob: sent.blob, dek_id: SECOND_ID, retired_keys: [sent.retired_key] } });
+    await v3.unlockWithMasterPassword('after-reset');
+    expect(await v3.decryptItem(sealed)).toEqual({ secret: 'old row' });
   });
 
   it('reads as stale, not as an error, for a key it has no record of', async () => {

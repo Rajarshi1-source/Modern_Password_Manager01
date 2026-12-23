@@ -284,19 +284,42 @@ on:
     paths:
       - 'password_manager/**'
 
+permissions:
+  contents: read
+  actions: read  # to watch the frontend run
+  checks: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
-      
+        with:
+          fetch-depth: 0  # to compare with the previous push
+
+      # A new backend refuses requests an older frontend makes. If this push changes
+      # the frontend too, wait for its deploy (below), and stop if that fails.
+      - name: Wait for the frontend deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- frontend/; then exit 0; fi
+          for _ in $(seq 30); do
+            run=$(gh run list --workflow frontend.yml --commit "$GITHUB_SHA" --event push \
+              --limit 1 --json databaseId --jq '.[].databaseId')
+            [ -n "$run" ] && break
+            sleep 10
+          done
+          if [ -z "$run" ]; then echo "No frontend deploy found for $GITHUB_SHA"; exit 1; fi
+          gh run watch "$run" --exit-status
+
       - name: Deploy to server
         uses: appleboy/ssh-action@master
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          # When a release changes both, let the frontend workflow below finish first.
           script: |
             set -e
             cd /opt/password_manager
@@ -565,7 +588,8 @@ Once anyone has replaced a vault key, do not roll back to a release without that
 
 - **Backend:** it does not return the retired keys, and browsers refuse the key it sends for a
   vault whose key was replaced, so those vaults cannot be opened until you roll forward again.
-  It also refuses a recovery that uses a factor added after the replacement.
+  It also refuses a recovery that uses a factor added after the replacement, and the
+  database refuses its password changes for such a vault (`auth_module/0028`).
 - **Frontend (`vercel rollback`):** it cannot open a vault whose key was replaced, with either
   backend.
 

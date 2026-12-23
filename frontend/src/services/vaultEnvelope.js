@@ -139,21 +139,20 @@ export async function encryptEnvelope(data) {
  * Replace the vault key, from the screen that offers it. A decoy session must
  * never reach the real key, and answers as a wrong password does, so the screen
  * tells a coercer nothing about which kind of session this is. That includes
- * the time taken: a wrong password costs one Argon2id derivation, so this does too.
- * With no v3 key (after a lock, whose unlock restores v2 only), a real session is
- * refused at once as locked, and so is this.
+ * the time and requests: both open the key the same way first, and fail the same.
  *
  * @param {string} masterPassword
  * @param {string} username
+ * @param {string} exposedSince
+ * @param {string} [previousPassword] - What the vault still opens with after a reset.
  * @returns {Promise<{dekId: string, current: boolean}>}
  */
-export async function replaceVaultKey(masterPassword, username, exposedSince) {
+export async function replaceVaultKey(masterPassword, username, exposedSince, previousPassword) {
   if (sessionVaultCrypto.isDecoySession()) {
-    if (!sessionVaultCryptoV3.canVerifyMasterPassword()) throw new Error('Vault is locked.');
-    await sessionVaultCryptoV3.verifyMasterPassword(masterPassword).catch(() => {});
+    await sessionVaultCryptoV3.openKeyToReplace(masterPassword, previousPassword);
     throw new Error(DEK_UNWRAP_FAILURE_MESSAGE);
   }
-  return sessionVaultCryptoV3.replaceVaultKey(masterPassword, username, exposedSince);
+  return sessionVaultCryptoV3.replaceVaultKey(masterPassword, username, exposedSince, previousPassword);
 }
 
 /**

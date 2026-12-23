@@ -34,8 +34,14 @@
 ```bash
 cd password_manager
 
-# Install Python packages
-pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
+# Create the application's virtual environment (skip if it exists), activate it and
+# install into it; stops at the first step that fails.
+# Windows (cmd): the same lines, with `call venv\Scripts\activate.bat` for the `source` line
+# and ^ for each trailing \
+# An older environment may hold Safety, which needs filelock<4.
+python -m venv venv && \
+source venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
 pip install -r requirements.txt
 
 # Verify new packages installed

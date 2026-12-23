@@ -94,8 +94,11 @@ sudo make install
 ### Python Packages
 
 ```bash
-pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
-pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt
+# In the environment the services below run from; stops at the first step that fails.
+# An older environment may hold Safety, which needs filelock<4.
+source /opt/venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt && \
 pip install gunicorn daphne channels-redis
 ```
 
