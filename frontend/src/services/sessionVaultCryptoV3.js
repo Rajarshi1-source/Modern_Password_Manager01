@@ -384,9 +384,12 @@ export async function replaceVaultKey(masterPassword, username, exposedSince) {
   const loginVerifier = await deriveLoginVerifier(masterPassword, username);
   // The derivation takes seconds. If this session ended and another signed in
   // meanwhile, the request would go out with that session's token and end it.
-  if (generation !== sessionGeneration) {
-    throw new Error('You were signed out while this was running. Nothing was replaced.');
-  }
+  const signedOut = new Error('You were signed out while this was running. Nothing was replaced.');
+  const stillSignedIn = (body) => {
+    if (generation !== sessionGeneration) throw signedOut;
+    return body;
+  };
+  stillSignedIn();
   let data;
   // One deadline for the whole call: `timeout` bounds one request, not the wait
   // for a token refresh after a 401. Aborting the signal also stops the retry
@@ -406,8 +409,14 @@ export async function replaceVaultKey(masterPassword, username, exposedSince) {
       retired_key: retiredKey,
       login_verifier: loginVerifier,
       exposed_since: exposedSince,
-    }, { timeout: REPLACE_KEY_TIMEOUT_MS, signal: abort.signal }), deadline]));
+    }, {
+      timeout: REPLACE_KEY_TIMEOUT_MS,
+      signal: abort.signal,
+      // Runs on every send, so also before the retry that follows a 401 and a refresh.
+      transformRequest: [stillSignedIn].concat(axios.defaults?.transformRequest || []),
+    }), deadline]));
   } catch (err) {
+    if (err === signedOut) throw err; // never sent, or refused with a 401
     // A refusal (4xx) changed nothing. Without a response (a timeout, a dropped
     // connection), or with a 5xx, the request may have committed: the server may have
     // replaced the key and ended this session, so do not keep

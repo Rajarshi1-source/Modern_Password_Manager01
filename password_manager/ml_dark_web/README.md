@@ -41,20 +41,15 @@ This module implements a comprehensive ML-based dark web monitoring system that 
 ### 1. Installation
 
 ```bash
-# Activate the application's virtual environment (adjust the path to yours)
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-# Navigate to project directory
-cd password_manager
-
-# Upgrading an older environment: Safety needs filelock<4, so remove it first
-# (as a scanner it goes in its own pipx environment, see requirements-dev.txt)
-pip uninstall -y safety
-
-# Install ML dependencies
-pip install -r ml_dark_web/requirements_ml_darkweb.txt
-
-# Install spaCy language model
+# Activates the application's virtual environment (adjust the path to yours) and
+# installs into it; stops at the first step that fails.
+# Windows: activate with venv\Scripts\activate, then run the other lines one by one.
+# An older environment may hold Safety, which needs filelock<4 (as a scanner it goes
+# in its own pipx environment, see requirements-dev.txt).
+source venv/bin/activate && \
+cd password_manager && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r ml_dark_web/requirements_ml_darkweb.txt && \
 python -m spacy download en_core_web_sm
 
 # Optional: Install pgvector for PostgreSQL

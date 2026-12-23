@@ -101,7 +101,7 @@ git pull origin main
 source venv/bin/activate
 
 # 4. Install dependencies
-pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
+pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r password_manager/requirements.txt
 
 # 5. Run migrations
@@ -298,10 +298,11 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           # When a release changes both, let the frontend workflow below finish first.
           script: |
+            set -e
             cd /opt/password_manager
             git pull origin main
             source venv/bin/activate
-            pip uninstall -y safety
+            pip --require-virtualenv uninstall -y safety
             pip install -r password_manager/requirements.txt
             cd password_manager
             python manage.py migrate
@@ -562,11 +563,10 @@ location /api/ {
 Once anyone has replaced a vault key, do not roll back to a release without that feature
 (migration `auth_module/0027`). Fix forward instead:
 
-- **Backend:** it does not return the retired keys, so items not yet moved to the new key cannot
-  be read until you roll forward again.
-- **Frontend (`vercel rollback`):** the current backend refuses it the key of any vault whose key
-  was replaced. With an older backend too, it opens an item not yet moved as an empty form, and
-  saving that loses the item for good.
+- **Backend:** it does not return the retired keys, and browsers refuse the key it sends for a
+  vault whose key was replaced, so those vaults cannot be opened until you roll forward again.
+- **Frontend (`vercel rollback`):** it cannot open a vault whose key was replaced, with either
+  backend.
 
 ```bash
 # Backend

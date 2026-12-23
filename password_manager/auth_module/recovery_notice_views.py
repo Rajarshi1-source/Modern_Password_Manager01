@@ -6,6 +6,7 @@ POST /api/auth/recovery-notices/cancel/   {"token": ...} "this wasn't me"
 POST /api/auth/recovery-notices/acknowledge-exposure/   ends the warning after an unlock
 """
 
+from django.db import transaction
 from rest_framework import status
 from rest_framework.decorators import (
     api_view,
@@ -73,8 +74,11 @@ def acknowledge_vault_exposure(request):
         return Response({'error': 'Incorrect master password.'}, status=status.HTTP_403_FORBIDDEN)
     if result == 'stale':
         # A newer unlock replaced the one the owner was shown: show it instead.
+        # In a transaction, so it is read from the primary (shared.db_router).
+        with transaction.atomic():
+            current = unacknowledged_exposure(request.user)
         return Response({'error': 'Support unlocked your account again. Review the new warning.',
-                         'vault_exposed_since': unacknowledged_exposure(request.user)},
+                         'vault_exposed_since': current},
                         status=status.HTTP_409_CONFLICT)
     return Response({'vault_exposed_since': None})
 

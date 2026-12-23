@@ -9,6 +9,7 @@ with a single bulk insert.
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 import threading
+import time
 from unittest.mock import patch
 
 from django.db import connection, connections, transaction
@@ -216,6 +217,23 @@ class SignInDuringRevocationTests(TransactionTestCase):
 
         with patch('auth_module.token_family.lock_sessions', side_effect=replace_first):
             self._assert_new_session(self._sign_in())
+
+    def test_a_revocation_right_after_the_lock_ends_the_access_token(self):
+        """It commits once the lock is released, a second later than the token."""
+        real = FamilyLimitedTokenObtainPairSerializer.get_token
+
+        def then_revoked(user):
+            token = real(user)
+            time.sleep(1.01)
+            with transaction.atomic():
+                revoke_sessions(self.user)
+            return token
+
+        with patch.object(FamilyLimitedTokenObtainPairSerializer, 'get_token',
+                          side_effect=then_revoked):
+            access = self._sign_in()
+        self.assertTrue(access_token_revoked(self.user, access))
+        self.assertEqual(live_ids(self.user), [])
 
     def _sign_in_while_open(self, change):
         """Sign in while ``change`` has run but not committed; it commits 0.5 s

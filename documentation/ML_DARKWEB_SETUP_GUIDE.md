@@ -21,11 +21,14 @@ This guide will help you set up the ML-powered dark web monitoring feature in yo
 ```bash
 cd password_manager
 
-# Install ML dependencies
-pip uninstall -y safety  # an older environment may hold it; it needs filelock<4
-pip install -r ml_dark_web/requirements_ml_darkweb.txt
-
-# Install spaCy model
+# Create the application's virtual environment (skip if it exists), activate it and
+# install into it; stops at the first step that fails.
+# Windows: activate with venv\Scripts\activate, then run the other lines one by one.
+# An older environment may hold Safety, which needs filelock<4.
+python -m venv venv && \
+source venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r ml_dark_web/requirements_ml_darkweb.txt && \
 python -m spacy download en_core_web_sm
 
 # Optional: Install pgvector for PostgreSQL

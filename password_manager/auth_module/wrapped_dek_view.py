@@ -55,6 +55,11 @@ from vault.models.vault_models import EncryptedVaultItem
 # produces this exact shape; bumping the version requires both ends to
 # agree.
 ENVELOPE_VERSION = 'wdek-1'
+# The same envelope, as stored once the key has been replaced. A release from
+# before key replacement hands the row to the browser as it is, without the
+# retired keys; no browser build opens this version, so an older page gets no key
+# instead of opening an unmoved item as an empty form and saving over it.
+REPLACED_ENVELOPE_VERSION = 'wdek-2'
 _REQUIRED_FIELDS = ('kdf', 'kdf_params', 'salt', 'iv', 'wrapped')
 # A replaced DEK, encrypted under the DEK that replaced it (sessionVaultCryptoV3.js).
 RETIRED_KEY_VERSION = 'rdek-1'
@@ -72,6 +77,11 @@ def _valid_envelope(blob):
     if not isinstance(blob, dict) or blob.get('v') != ENVELOPE_VERSION:
         return False
     return all(k in blob for k in _REQUIRED_FIELDS)
+
+
+def _stored_envelope(blob, row):
+    """``blob`` as ``row`` stores it; ``VaultWrappedDEKView.get`` undoes it."""
+    return {**blob, 'v': REPLACED_ENVELOPE_VERSION} if row.retired_keys else blob
 
 
 def _valid_retired_key(entry, dek_id):
@@ -171,7 +181,7 @@ class VaultWrappedDEKView(APIView):
             )
         return Response({
             'enrolled': True,
-            'blob': row.blob,
+            'blob': {**row.blob, 'v': ENVELOPE_VERSION},
             'dek_id': str(row.dek_id),
             'retired_keys': row.retired_keys,
         })
@@ -192,7 +202,7 @@ class VaultWrappedDEKView(APIView):
                 # MUST send the existing dek_id to prove DEK possession.
                 if str(row.dek_id) != str(request.data.get('dek_id') or ''):
                     return Response({'error': 'dek_id mismatch'}, status=409)
-                row.blob = blob
+                row.blob = _stored_envelope(blob, row)
                 row.rotated_at = timezone.now()
                 row.save(update_fields=['blob', 'rotated_at', 'updated_at'])
 
@@ -291,9 +301,9 @@ class VaultKeyReplaceView(APIView):
                 )
 
             now = timezone.now()
-            row.blob = blob
             row.dek_id = uuid.uuid4()
             row.retired_keys = [*row.retired_keys, retired_key]
+            row.blob = _stored_envelope(blob, row)
             row.rotated_at = row.key_replaced_at = now
             row.save(update_fields=['blob', 'dek_id', 'retired_keys', 'rotated_at',
                                     'key_replaced_at', 'updated_at'])
@@ -628,7 +638,7 @@ class WrappedDEKRecoveryRotateView(APIView):
                         status=403,
                     )
 
-            wrapped_row.blob = blob
+            wrapped_row.blob = _stored_envelope(blob, wrapped_row)
             wrapped_row.rotated_at = timezone.now()
             wrapped_row.save(
                 update_fields=['blob', 'rotated_at', 'updated_at'],

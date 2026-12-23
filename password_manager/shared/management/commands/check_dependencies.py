@@ -178,10 +178,10 @@ class Command(BaseCommand):
         self.stdout.write('Checking for outdated packages...')
         
         outdated = []
-        # Packages the index confirms are at their latest version. pip leaves a package it
+        # Packages the index confirms are at their latest version, and that version. pip leaves a package it
         # could not look up out of both lists and still exits 0, so missing from the
         # outdated list proves nothing.
-        self.current = set()
+        self.current = {}
         
         try:
             result = subprocess.run(
@@ -212,7 +212,7 @@ class Command(BaseCommand):
                     timeout=60
                 )
                 if uptodate.returncode == 0 and uptodate.stdout:
-                    self.current = {canonicalize_name(package['name'])
+                    self.current = {canonicalize_name(package['name']): package['version']
                                     for package in json.loads(uptodate.stdout)}
                     # Upgraded between the two calls: the later one is right.
                     outdated = [pkg for pkg in outdated if pkg['package'] not in self.current]
@@ -313,6 +313,12 @@ class Command(BaseCommand):
                     row.save(update_fields=[*fields, 'last_checked'])
             python.filter(update_available=True, name__in=list(self.current)).update(
                 update_available=False, latest_version=None, last_checked=now)
+            # The version too, unless a scan just assessed one or a kept finding is about it.
+            for row in python.filter(has_vulnerabilities=False, name__in=list(self.current)).exclude(
+                    name__in=list(self.audited or ())):
+                row.current_version = self.current[row.name]
+                row.last_checked = now
+                row.save(update_fields=['current_version', 'last_checked'])
             for name, vulns in found.items():
                 DependencyVersion.objects.update_or_create(
                     name=name, ecosystem='python',
