@@ -29,6 +29,8 @@ VERIFIER = base64.b64encode(b'v' * 32).decode()
 OLD_BLOB = {'v': 'wdek-1', 'kdf': 'argon2id', 'kdf_params': {}, 'salt': 'old', 'iv': 'old', 'wrapped': 'old'}
 NEW_BLOB = {**OLD_BLOB, 'salt': 'new', 'iv': 'new', 'wrapped': 'new'}
 
+RETIRED_ID = str(uuid.uuid4())
+
 
 def envelope(dek_id):
     return json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=', 'dek_id': str(dek_id)},
@@ -327,13 +329,17 @@ def test_a_key_written_by_the_previous_release_has_no_history(user):
 
 
 class TestStaleItems:
+    @pytest.fixture
+    def wrapped(self, user):
+        return VaultWrappedDEK.objects.create(user=user, blob=NEW_BLOB, retired_keys=[retired(RETIRED_ID)])
+
     def item(self, user, encrypted_data, **fields):
         return EncryptedVaultItem.objects.create(
             user=user, item_type='password', encrypted_data=encrypted_data, **fields)
 
     def test_lists_only_rows_under_another_v3_key(self, client, user, wrapped):
-        stale = self.item(user, envelope(uuid.uuid4()))
-        trashed = self.item(user, envelope(uuid.uuid4()), deleted=True)
+        stale = self.item(user, envelope(RETIRED_ID))
+        trashed = self.item(user, envelope(RETIRED_ID), deleted=True)
         self.item(user, envelope(wrapped.dek_id))
         self.item(user, json.dumps({'v': 'svc-gcm-1', 'iv': 'a', 'ct': 'b', 'salt': 'c'}))
         items = client.get(STALE_URL).json()['items']
@@ -341,19 +347,19 @@ class TestStaleItems:
 
     def test_does_not_list_another_users_rows(self, client, wrapped, db):
         other = User.objects.create_user(username='bob', password='x')
-        self.item(other, envelope(uuid.uuid4()))
+        self.item(other, envelope(RETIRED_ID))
         assert client.get(STALE_URL).json()['items'] == []
 
     def test_pages_past_rows_the_browser_cannot_read(self, client, user, wrapped):
         for _ in range(51):
-            self.item(user, envelope(uuid.uuid4()))
+            self.item(user, envelope(RETIRED_ID))
         first = client.get(STALE_URL).json()
         assert len(first['items']) == 50 and first['next']
         second = client.get(STALE_URL, {'after': first['next']}).json()
         assert len(second['items']) == 1 and second['next'] is None
 
     def test_rewrites_a_row_and_keeps_its_timestamp(self, client, user, wrapped):
-        row = self.item(user, envelope(uuid.uuid4()))
+        row = self.item(user, envelope(RETIRED_ID))
         listed = client.get(STALE_URL).json()['items'][0]
         new = envelope(wrapped.dek_id)
         r = client.post(STALE_URL, {'items': [{**listed, 'encrypted_data': new}]}, format='json')
@@ -376,19 +382,19 @@ class TestStaleItems:
 
     def test_skips_a_row_nested_too_deep_to_parse(self, client, user, wrapped):
         self.item(user, '{"v":"svc-gcm-2","x":' + '[' * 100000 + ']' * 100000 + '}')
-        stale = self.item(user, envelope(uuid.uuid4()))
+        stale = self.item(user, envelope(RETIRED_ID))
         r = client.get(STALE_URL)
         assert r.status_code == 200
         assert [i['id'] for i in r.json()['items']] == [str(stale.id)]
 
     def test_lists_a_stale_row_whatever_its_spacing(self, client, user, wrapped):
         spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',
-                             'dek_id': str(uuid.uuid4())})
+                             'dek_id': RETIRED_ID})
         row = self.item(user, spaced)
         assert [i['id'] for i in client.get(STALE_URL).json()['items']] == [str(row.id)]
 
     def test_lists_a_stale_row_whose_version_is_json_escaped(self, client, user, wrapped):
-        escaped = envelope(uuid.uuid4()).replace('svc-gcm-2', '\\u0073vc-gcm-2')
+        escaped = envelope(RETIRED_ID).replace('svc-gcm-2', '\\u0073vc-gcm-2')
         assert 'svc-gcm-2' not in escaped and json.loads(escaped)['v'] == 'svc-gcm-2'
         row = self.item(user, escaped)
         self.item(user, 'not an envelope \\u0073')
@@ -401,6 +407,26 @@ class TestStaleItems:
         r = client.post(STALE_URL, {'items': [
             {**listed[0], 'encrypted_data': envelope(wrapped.dek_id)}]}, format='json')
         assert r.json() == {'rewritten': 1}
+
+    @pytest.mark.parametrize('stored', [
+        json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q='}), envelope(RETIRED_ID)])
+    def test_leaves_every_row_before_any_replacement(self, client, user, wrapped, stored):
+        # A row that names no key is under the current one then: an ordinary edit.
+        VaultWrappedDEK.objects.filter(user=user).update(retired_keys=[])
+        row = self.item(user, stored)
+        assert client.get(STALE_URL).json()['items'] == []
+        r = client.post(STALE_URL, {'items': [{
+            'id': str(row.id), 'updated_at': row.updated_at.isoformat(),
+            'encrypted_data': envelope(wrapped.dek_id)}]}, format='json')
+        assert r.json() == {'rewritten': 0}
+
+    def test_leaves_a_row_under_a_key_it_does_not_know(self, client, user, wrapped):
+        row = self.item(user, envelope(uuid.uuid4()))
+        assert client.get(STALE_URL).json()['items'] == []
+        r = client.post(STALE_URL, {'items': [{
+            'id': str(row.id), 'updated_at': row.updated_at.isoformat(),
+            'encrypted_data': envelope(wrapped.dek_id)}]}, format='json')
+        assert r.json() == {'rewritten': 0}
 
     def test_reads_the_key_id_as_the_browser_does_not_by_its_spacing(self, client, user, wrapped):
         spaced = json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q=',
@@ -416,10 +442,10 @@ class TestStaleItems:
         assert row.encrypted_data == spaced
 
     def test_leaves_a_row_edited_since_it_was_read(self, client, user, wrapped):
-        row = self.item(user, envelope(uuid.uuid4()))
+        row = self.item(user, envelope(RETIRED_ID))
         listed = client.get(STALE_URL).json()['items'][0]
         # Still under an older key, so only the match on what was read protects it.
-        row.encrypted_data = envelope(uuid.uuid4())
+        row.encrypted_data = envelope(RETIRED_ID).replace('Y3Q=', 'bmV3')
         row.save()
         edited = row.encrypted_data
         r = client.post(STALE_URL, {'items': [{**listed, 'encrypted_data': envelope(wrapped.dek_id)}]},
@@ -429,14 +455,14 @@ class TestStaleItems:
         assert row.encrypted_data == edited
 
     def test_refuses_to_seal_a_row_under_an_old_key(self, client, user, wrapped):
-        self.item(user, envelope(uuid.uuid4()))
+        self.item(user, envelope(RETIRED_ID))
         listed = client.get(STALE_URL).json()['items'][0]
-        r = client.post(STALE_URL, {'items': [{**listed, 'encrypted_data': envelope(uuid.uuid4())}]},
+        r = client.post(STALE_URL, {'items': [{**listed, 'encrypted_data': envelope(RETIRED_ID)}]},
                         format='json')
         assert r.status_code == 400
 
     def test_refuses_rows_sealed_under_a_key_replaced_meanwhile(self, client, user, wrapped):
-        row = self.item(user, envelope(uuid.uuid4()))
+        row = self.item(user, envelope(RETIRED_ID))
         listed = client.get(STALE_URL).json()['items'][0]
         sealed = envelope(wrapped.dek_id)
 
@@ -452,7 +478,7 @@ class TestStaleItems:
 
     def test_cannot_write_another_users_row(self, client, wrapped, db):
         other = User.objects.create_user(username='bob', password='x')
-        row = self.item(other, envelope(uuid.uuid4()))
+        row = self.item(other, envelope(RETIRED_ID))
         original = row.encrypted_data
         r = client.post(STALE_URL, {'items': [{
             'id': str(row.id), 'updated_at': row.updated_at.isoformat(),

@@ -121,12 +121,13 @@ Add to cron (Linux/Mac):
 
 ```bash
 # Check dependencies daily at 2 AM
+PATH=/path/to/venv/bin:/usr/local/bin:/usr/bin:/bin
 0 2 * * * cd /path/to/password_manager && python manage.py check_dependencies --save
 ```
 
-Cron runs with a minimal `PATH`: use the app environment's own `python`, and for the
-Safety fallback add a `PATH=` line above the job that includes that environment's `bin`
-directory and pipx's (`pipx environment --value PIPX_BIN_DIR`).
+Cron runs with a minimal `PATH`, so the `PATH=` line must name the app environment's `bin`
+directory: the job finds `python`, `pip` and `pip-audit` there. For the Safety fallback, add
+pipx's directory after it (`pipx environment --value PIPX_BIN_DIR`).
 
 Or Windows Task Scheduler:
 - Action: Run program

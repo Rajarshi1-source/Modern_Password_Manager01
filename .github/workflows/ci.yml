@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       deployment_target:
-        description: 'Deployment target'
+        description: 'Deployment target. Production ROLLS BACK: once a vault key has been replaced, not to a release without migration auth_module/0027'
         required: true
         default: 'staging'
         type: choice
@@ -982,6 +982,10 @@ jobs:
           fi
           echo "KUBECONFIG=${RUNNER_TEMP}/kubeconfig" >> "$GITHUB_ENV"
 
+      # Not refused here when a vault key has been replaced: only a target without
+      # auth_module/0027 is a problem (items not yet moved cannot be read until it is
+      # rolled forward; nothing is lost), and a check on every rollback would also
+      # stop the safe ones, or fail when the backend it asks is the one that is down.
       - name: Rollback deployments
         run: |
           kubectl rollout undo deployment/backend -n password-manager
