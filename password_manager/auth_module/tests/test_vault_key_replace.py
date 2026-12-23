@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -361,7 +362,8 @@ def test_a_key_written_by_the_previous_release_has_no_history(user):
 class TestStaleItems:
     @pytest.fixture
     def wrapped(self, user):
-        return VaultWrappedDEK.objects.create(user=user, blob=NEW_BLOB, retired_keys=[retired(RETIRED_ID)])
+        return VaultWrappedDEK.objects.create(
+            user=user, blob={**NEW_BLOB, 'v': 'wdek-2'}, retired_keys=[retired(RETIRED_ID)])
 
     def item(self, user, encrypted_data, **fields):
         return EncryptedVaultItem.objects.create(
@@ -535,13 +537,26 @@ def test_the_migration_is_not_reversed_after_a_replacement(user, wrapped):
 
 
 @pytest.mark.django_db
+def test_an_older_release_cannot_store_a_replaced_key_without_its_label(user, wrapped):
+    # What its password change and recovery do: they save the browser's envelope as it is.
+    VaultWrappedDEK.objects.filter(pk=wrapped.pk).update(blob=NEW_BLOB)  # never replaced: fine
+    VaultWrappedDEK.objects.filter(pk=wrapped.pk).update(
+        blob={**NEW_BLOB, 'v': 'wdek-2'}, retired_keys=[retired(RETIRED_ID)])
+    with pytest.raises(IntegrityError), transaction.atomic():
+        VaultWrappedDEK.objects.filter(pk=wrapped.pk).update(blob=OLD_BLOB)
+    wrapped.refresh_from_db()
+    assert wrapped.blob == {**NEW_BLOB, 'v': 'wdek-2'}
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('replaced', [False, True])
 @pytest.mark.parametrize('kind', ['recovery_key', 'time_locked', 'social_mesh'])
 def test_a_factor_of_a_replaced_key_does_not_store_the_plain_proof(client, user, kind, replaced):
     # An older release compares the stored value with the proof itself, so it then refuses.
     proof = 'a' * 64
     row = VaultWrappedDEK.objects.create(
-        user=user, blob=OLD_BLOB, retired_keys=[retired(RETIRED_ID)] if replaced else [])
+        user=user, blob={**OLD_BLOB, 'v': 'wdek-2' if replaced else 'wdek-1'},
+        retired_keys=[retired(RETIRED_ID)] if replaced else [])
     common = {'dek_id': str(row.dek_id), 'blob': OLD_BLOB, 'auth_hash': proof}
     if kind == 'recovery_key':
         r = client.post('/api/auth/vault/recovery-factors/',

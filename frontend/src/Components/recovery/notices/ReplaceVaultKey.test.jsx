@@ -35,7 +35,18 @@ describe('ReplaceVaultKey', () => {
     render(<ReplaceVaultKey username="alice" exposedSince="2026-11-01T10:00:00Z" onReplaced={onReplaced} />);
     submit();
     await waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
-    expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice', '2026-11-01T10:00:00Z');
+    expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice', '2026-11-01T10:00:00Z', undefined);
+  });
+
+  it('passes on the password the vault still opens with after a reset, then clears it', async () => {
+    replaceVaultKey.mockRejectedValue(new Error('Incorrect password or corrupted vault key.'));
+    render(<ReplaceVaultKey username="alice" exposedSince="t" />);
+    const previous = screen.getByLabelText(/^Previous master password/);
+    fireEvent.change(previous, { target: { value: 'old-pw' } });
+    submit();
+    await screen.findByRole('alert');
+    expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice', 't', 'old-pw');
+    expect(previous.value).toBe('');
   });
 
   it('does not sign out a session that signed in while it was running', async () => {
@@ -145,7 +156,7 @@ describe('RecoveryNotices', () => {
     expect(screen.getByTestId('vault-exposure-warning').textContent)
       .toContain(new Date(newer).toLocaleString());
     submit();
-    await waitFor(() => expect(replaceVaultKey).toHaveBeenLastCalledWith('pw', 'alice', newer));
+    await waitFor(() => expect(replaceVaultKey).toHaveBeenLastCalledWith('pw', 'alice', newer, undefined));
   });
 
   it('says it is done once replaced for this exposure', async () => {

@@ -43,7 +43,8 @@ This module implements a comprehensive ML-based dark web monitoring system that 
 ```bash
 # Activates the application's virtual environment (adjust the path to yours) and
 # installs into it; stops at the first step that fails.
-# Windows: activate with venv\Scripts\activate, then run the other lines one by one.
+# Windows (cmd): the same lines, with `call venv\Scripts\activate.bat` for the `source` line
+# and ^ for each trailing \
 # An older environment may hold Safety, which needs filelock<4 (as a scanner it goes
 # in its own pipx environment, see requirements-dev.txt).
 source venv/bin/activate && \

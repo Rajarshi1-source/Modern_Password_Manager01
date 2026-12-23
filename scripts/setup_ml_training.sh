@@ -15,8 +15,8 @@ echo ""
 # Install dependencies
 echo "Installing Python dependencies..."
 # An older environment may hold Safety, which needs filelock<4
-if ! pip uninstall -y safety; then
-    echo "✗ Could not remove Safety. Remove it by hand or use a new virtual environment, then run this again"
+if ! pip --require-virtualenv uninstall -y safety; then
+    echo "✗ Activate the application's virtual environment, then run this again"
     exit 1
 fi
 pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt

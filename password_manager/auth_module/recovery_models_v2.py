@@ -110,6 +110,15 @@ class VaultWrappedDEK(models.Model):
         db_table = 'vault_wrapped_dek'
         verbose_name = 'Vault Wrapped DEK'
         verbose_name_plural = 'Vault Wrapped DEKs'
+        constraints = [
+            # Also stops a process on a release that does not know `wdek-2`
+            # (wrapped_dek_view.REPLACED_ENVELOPE_VERSION) from storing the envelope
+            # without that label, which would let an old page open the vault again.
+            models.CheckConstraint(
+                condition=models.Q(retired_keys=[]) | models.Q(blob__v='wdek-2'),
+                name='replaced_vault_key_is_labelled',
+            ),
+        ]
 
     def __str__(self):
         return f"VaultWrappedDEK(user={self.user.username}, dek_id={self.dek_id})"

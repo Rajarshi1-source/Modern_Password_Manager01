@@ -338,6 +338,24 @@ export async function changeMasterPassword(oldPassword, newPassword) {
 }
 
 /**
+ * The current DEK, extractable, and its id. An email reset changes only the sign-in
+ * password, so after one the vault may still open with `previousPassword`, and
+ * this session, which could not open it at sign-in, has to fetch the envelope.
+ */
+export async function openKeyToReplace(masterPassword, previousPassword) {
+  let blob = sessionWrappedBlob;
+  let dekId = sessionDEKId;
+  if (!sessionDEK || !blob) {
+    if (!previousPassword) throw new Error('Vault is locked.');
+    const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
+    if (!data.enrolled) throw new Error('Vault is locked.');
+    blob = data.blob;
+    dekId = data.dek_id;
+  }
+  return { key: await unwrapDEK(blob, previousPassword || masterPassword, { extractable: true }), dekId };
+}
+
+/**
  * Replace the DEK after a recovery compromise (VaultKeyReplaceView).
  *
  * The server writes the new wrapped DEK and the sealed old one together, so
@@ -346,17 +364,17 @@ export async function changeMasterPassword(oldPassword, newPassword) {
  * Both new ciphertexts are opened again before anything leaves the browser:
  * a key sent in a form that cannot be opened would lose the vault.
  *
- * @param {string} masterPassword - Checked by unwrapping the current envelope.
+ * @param {string} masterPassword - The one the owner signs in with: the server checks
+ *   it, and the new key is wrapped under it.
  * @param {string} username - Account name the login verifier is derived from.
  * @returns {Promise<{dekId: string}>}
  */
 // `exposedSince`: the warning the owner is answering. The server replaces the
 // key only for that unlock, not for one that came after it.
-export async function replaceVaultKey(masterPassword, username, exposedSince) {
-  if (!sessionDEK || !sessionWrappedBlob) throw new Error('Vault is locked.');
+// `previousPassword`: see openKeyToReplace.
+export async function replaceVaultKey(masterPassword, username, exposedSince, previousPassword) {
   const generation = sessionGeneration;
-  const oldDekX = await unwrapDEK(sessionWrappedBlob, masterPassword, { extractable: true });
-  const oldDekId = sessionDEKId;
+  const { key: oldDekX, dekId: oldDekId } = await openKeyToReplace(masterPassword, previousPassword);
   const newDek = await window.crypto.subtle.generateKey(
     { name: 'AES-GCM', length: 256 },
     true, // extractable for wrapKey
@@ -769,6 +787,7 @@ export default {
   hasRetiredKeys,
   enrollRecoveryFactor,
   buildRecoveryFactorEnvelope,
+  openKeyToReplace,
   unlockWithRecoveryFactor,
   rewrapMasterPasswordFromRecovery,
   hasSessionKey,

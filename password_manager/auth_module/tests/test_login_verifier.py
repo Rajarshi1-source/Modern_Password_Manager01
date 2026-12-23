@@ -177,7 +177,8 @@ class RecoverRotateTests(TestCase):
         self.assertEqual(_sign_in(self.anon, 'owner@example.com', OLD_VERIFIER).status_code, 200)
 
     def _replace_key(self, auth_hash):
-        VaultWrappedDEK.objects.filter(user=self.user).update(retired_keys=[{'v': 'rdek-1'}])
+        VaultWrappedDEK.objects.filter(user=self.user).update(
+            retired_keys=[{'v': 'rdek-1'}], blob={**BLOB, 'v': 'wdek-2'})
         RecoveryWrappedDEK.objects.filter(user=self.user).update(auth_hash=auth_hash)
 
     def test_a_page_that_cannot_read_retired_keys_completes_no_recovery(self):
@@ -187,7 +188,7 @@ class RecoverRotateTests(TestCase):
                 self.assertEqual(self._rotate(reads_retired_keys=flag).status_code, 409)
             # Only a holder of the secret is told so.
             self.assertEqual(self._rotate(auth_hash='b' * 64).status_code, 404)
-            self.assertEqual(VaultWrappedDEK.objects.get(user=self.user).blob, BLOB)
+            self.assertEqual(VaultWrappedDEK.objects.get(user=self.user).blob, {**BLOB, 'v': 'wdek-2'})
         self.assertEqual(_sign_in(self.anon, 'owner@example.com', OLD_VERIFIER).status_code, 200)
 
     def test_a_current_page_recovers_a_replaced_key_with_either_stored_form(self):

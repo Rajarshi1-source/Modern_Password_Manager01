@@ -111,11 +111,12 @@ chmod +x scripts/setup_ml_training.sh
 
 ```bash
 # Needs the environment from "Manual Setup" above; stops at the first step that fails.
-# Windows: activate with venv\Scripts\activate, then run the pip and python lines one by one.
+# Windows (cmd): the same lines, with `call venv\Scripts\activate.bat` for the `source` line
+# and ^ for each trailing \
 # An older environment may hold Safety, which needs filelock<4.
 cd password_manager && \
 source venv/bin/activate && \
-pip uninstall -y safety && \
+pip --require-virtualenv uninstall -y safety && \
 pip install -r ml_dark_web/requirements_ml_darkweb.txt && \
 python -m spacy download en_core_web_sm && \
 python ml_dark_web/training/train_all_models.py --models all --samples 10000 --epochs 10

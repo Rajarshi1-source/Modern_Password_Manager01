@@ -18,20 +18,19 @@ describe('replaceVaultKey', () => {
     vi.spyOn(sessionVaultCrypto, 'isDecoySession').mockReturnValue(false);
     const replace = vi.spyOn(sessionVaultCryptoV3, 'replaceVaultKey').mockResolvedValue({ dekId: 'new' });
     await expect(replaceVaultKey('pw', 'alice')).resolves.toEqual({ dekId: 'new' });
-    expect(replace).toHaveBeenCalledWith('pw', 'alice', undefined);
+    expect(replace).toHaveBeenCalledWith('pw', 'alice', undefined, undefined);
   });
 
   it.each([[true], [false]])('refuses in a decoy session (typed password correct: %s)', async (correct) => {
     vi.spyOn(sessionVaultCrypto, 'isDecoySession').mockReturnValue(true);
-    vi.spyOn(sessionVaultCryptoV3, 'canVerifyMasterPassword').mockReturnValue(true);
     const replace = vi.spyOn(sessionVaultCryptoV3, 'replaceVaultKey');
-    const verify = vi.spyOn(sessionVaultCryptoV3, 'verifyMasterPassword')
+    const open = vi.spyOn(sessionVaultCryptoV3, 'openKeyToReplace')
       .mockImplementation(async () => {
         if (!correct) throw new Error(DEK_UNWRAP_FAILURE_MESSAGE);
-        return true;
+        return {};
       });
-    await expect(replaceVaultKey('pw', 'alice')).rejects.toThrow(DEK_UNWRAP_FAILURE_MESSAGE);
-    expect(verify).toHaveBeenCalledWith('pw'); // spends the derivation a wrong password would
+    await expect(replaceVaultKey('pw', 'alice', 't', 'old')).rejects.toThrow(DEK_UNWRAP_FAILURE_MESSAGE);
+    expect(open).toHaveBeenCalledWith('pw', 'old'); // the same work as a real session's wrong password
     expect(replace).not.toHaveBeenCalled();
   });
 
