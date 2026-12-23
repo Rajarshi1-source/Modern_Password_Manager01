@@ -39,7 +39,7 @@ from .quantum_recovery_models import (
     RecoveryShardType
 )
 from .recovery_factor_view import _valid_envelope
-from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
+from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK, stored_auth_hash
 from .recovery_notice import dispatch as dispatch_task, notify as notify_recovery
 from .recovery_throttling import RecoveryInitiateThrottle, RecoveryThrottle
 from .services.quantum_crypto_service import quantum_crypto_service
@@ -269,7 +269,7 @@ class QuantumRecoveryViewSet(viewsets.ViewSet):
                         dek_id=wrapped.dek_id,
                         blob=factor['blob'],
                         factor_meta={'secret_type': secret_type},
-                        auth_hash=factor['auth_hash'],
+                        auth_hash=stored_auth_hash(factor['auth_hash'], wrapped),
                     )
                     RecoveryAuditLog.objects.create(
                         user=user,

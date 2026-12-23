@@ -61,6 +61,7 @@ local passkey). Recovery succeeds if *any* factor's KEK can be reconstructed
 client-side and used to unwrap its blob.
 """
 
+import hashlib
 import uuid
 
 from django.contrib.auth.models import User
@@ -114,6 +115,21 @@ class VaultWrappedDEK(models.Model):
         return f"VaultWrappedDEK(user={self.user.username}, dek_id={self.dek_id})"
 
 
+def replaced_key_proof(auth_hash):
+    """The form of ``auth_hash`` stored for a factor of a replaced key."""
+    return hashlib.sha256(f'retired-keys:{auth_hash.lower()}'.encode()).hexdigest()
+
+
+def stored_auth_hash(auth_hash, wrapped):
+    """What a new factor of ``wrapped`` stores as its ``auth_hash``.
+
+    Once the key has been replaced this is not the proof itself. A release from
+    before key replacement compares the two directly, so it refuses the recovery:
+    completed there, a page that cannot read the retired keys would hold the new
+    key, show an item not yet moved as an empty form and save over it."""
+    return replaced_key_proof(auth_hash) if wrapped.retired_keys else auth_hash
+
+
 class RecoveryWrappedDEK(models.Model):
     """
     The same DEK wrapped under an independent recovery-factor KEK.
@@ -165,7 +181,8 @@ class RecoveryWrappedDEK(models.Model):
     # which is freely obtainable from the anonymous lookup endpoint
     # and would let any caller who knows a username DoS the user's
     # vault by submitting a garbage envelope. Stored as a 64-char
-    # lowercase hex string. blank='' for back-compat with rows
+    # lowercase hex string (hashed once more for a replaced key, see
+    # ``stored_auth_hash``). blank='' for back-compat with rows
     # enrolled before the field existed; rotation rejects empty.
     # Recovery secrets have ≥130 bits of entropy (26-char alphanumeric
     # for tier 1; 32 random bytes for tier 2/3) so the stored hash is

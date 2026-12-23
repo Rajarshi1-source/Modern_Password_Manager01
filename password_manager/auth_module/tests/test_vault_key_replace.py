@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
@@ -17,9 +18,10 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from auth_module.login_verifier import access_token_revoked, revoke_sessions
 from auth_module.models import LoginVerifierState
 from auth_module.quantum_recovery_models import RecoveryAuditLog
-from auth_module.recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
+from auth_module.recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK, replaced_key_proof
 from auth_module.recovery_notice import acknowledge_exposure, create_notice
 from auth_module.time_locked_models import TimeLockedRecovery
+from shared.tests import sealed_share_fixtures as fx
 from vault.models.vault_models import EncryptedVaultItem
 
 REPLACE_URL = '/api/auth/vault/wrapped-dek/replace-key/'
@@ -530,6 +532,35 @@ def test_the_migration_is_not_reversed_after_a_replacement(user, wrapped):
     VaultWrappedDEK.objects.filter(pk=wrapped.pk).update(key_replaced_at=timezone.now())
     with pytest.raises(RuntimeError, match='cannot be reversed'):
         guard(apps, None)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('replaced', [False, True])
+@pytest.mark.parametrize('kind', ['recovery_key', 'time_locked', 'social_mesh'])
+def test_a_factor_of_a_replaced_key_does_not_store_the_plain_proof(client, user, kind, replaced):
+    # An older release compares the stored value with the proof itself, so it then refuses.
+    proof = 'a' * 64
+    row = VaultWrappedDEK.objects.create(
+        user=user, blob=OLD_BLOB, retired_keys=[retired(RETIRED_ID)] if replaced else [])
+    common = {'dek_id': str(row.dek_id), 'blob': OLD_BLOB, 'auth_hash': proof}
+    if kind == 'recovery_key':
+        r = client.post('/api/auth/vault/recovery-factors/',
+                        {**common, 'factor_type': kind}, format='json')
+    elif kind == 'time_locked':
+        r = client.post('/api/auth/vault/time-locked/enroll-bundle/',
+                        {**common, 'server_half': 'aGFsZg=='}, format='json')
+    else:
+        guardians = [{
+            'email': f'g{i}@example.com', 'requires_video': False, 'share_index': i,
+            'public_key': fx.hybrid_public_key(), 'sealed_share': fx.sealed_share(),
+            'share_proof_hash': fx.share_proof()[1],
+        } for i in (1, 2, 3)]
+        r = client.post(reverse('quantum-recovery-setup'), {
+            'threshold_shards': 2, 'guardians': guardians, 'secret_check': fx.seed_check(),
+            'recovery_factor': {**fx.recovery_factor(user), 'auth_hash': proof}}, format='json')
+    assert r.status_code in (200, 201), r.content
+    stored = RecoveryWrappedDEK.objects.get(user=user, status='active').auth_hash
+    assert stored == (replaced_key_proof(proof) if replaced else proof)
 
 
 @pytest.mark.django_db(transaction=True)

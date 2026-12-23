@@ -30,7 +30,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from auth_module.recovery_throttling import RecoveryThrottle
-from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK
+from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK, stored_auth_hash
 from auth_module.quantum_recovery_models import PasskeyRecoverySetup, RecoveryAuditLog
 from shared.client_ip import get_client_ip
 
@@ -199,7 +199,7 @@ class RecoveryFactorListCreateView(APIView):
                     dek_id=current.dek_id,
                     blob=blob,
                     factor_meta=meta,
-                    auth_hash=auth_hash,
+                    auth_hash=stored_auth_hash(auth_hash, current),
                 )
         except IntegrityError:
             return Response(

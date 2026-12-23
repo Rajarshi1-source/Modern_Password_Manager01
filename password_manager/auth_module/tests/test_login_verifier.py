@@ -30,7 +30,7 @@ from rest_framework.test import APIClient
 
 from auth_module.login_verifier import uses_login_verifier
 from auth_module.models import UserPasskey, UserSalt
-from auth_module.recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
+from auth_module.recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK, replaced_key_proof
 
 OLD_MASTER = 'Old-Master-Pass-1!'
 # Shape of a verifier: base64 of 32 bytes. The server cannot tell how it
@@ -146,6 +146,7 @@ class RecoverRotateTests(TestCase):
         self.anon = APIClient()
 
     def _rotate(self, **overrides):
+        cache.clear()  # RecoveryThrottle allows 3 an hour
         body = {
             'username': 'owner@example.com', 'factor_type': 'recovery_key',
             'dek_id': str(self.dek_id), 'blob': NEW_BLOB, 'auth_hash': AUTH_HASH,
@@ -174,6 +175,30 @@ class RecoverRotateTests(TestCase):
         self.assertEqual(r.status_code, 404)
         self.assertEqual(VaultWrappedDEK.objects.get(user=self.user).blob, BLOB)
         self.assertEqual(_sign_in(self.anon, 'owner@example.com', OLD_VERIFIER).status_code, 200)
+
+    def _replace_key(self, auth_hash):
+        VaultWrappedDEK.objects.filter(user=self.user).update(retired_keys=[{'v': 'rdek-1'}])
+        RecoveryWrappedDEK.objects.filter(user=self.user).update(auth_hash=auth_hash)
+
+    def test_a_page_that_cannot_read_retired_keys_completes_no_recovery(self):
+        for stored in (replaced_key_proof(AUTH_HASH), AUTH_HASH):  # AUTH_HASH: an older backend enrolled it
+            self._replace_key(stored)
+            for flag in (None, False, 'true'):
+                self.assertEqual(self._rotate(reads_retired_keys=flag).status_code, 409)
+            # Only a holder of the secret is told so.
+            self.assertEqual(self._rotate(auth_hash='b' * 64).status_code, 404)
+            self.assertEqual(VaultWrappedDEK.objects.get(user=self.user).blob, BLOB)
+        self.assertEqual(_sign_in(self.anon, 'owner@example.com', OLD_VERIFIER).status_code, 200)
+
+    def test_a_current_page_recovers_a_replaced_key_with_either_stored_form(self):
+        for stored in (replaced_key_proof(AUTH_HASH), AUTH_HASH):
+            self._replace_key(stored)
+            self.assertEqual(self._rotate(reads_retired_keys=True).status_code, 200)
+        self.assertEqual(_sign_in(self.anon, 'owner@example.com', NEW_VERIFIER).status_code, 200)
+
+    def test_a_non_ascii_auth_hash_answers_alike_for_every_account(self):
+        for username in ('owner@example.com', 'nobody@example.com'):
+            self.assertEqual(self._rotate(username=username, auth_hash='\u00e9' * 64).status_code, 400)
 
     def test_recovery_ends_existing_sessions(self):
         tokens = _sign_in(self.anon, 'owner@example.com', OLD_VERIFIER).json()

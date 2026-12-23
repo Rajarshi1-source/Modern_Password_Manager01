@@ -133,6 +133,7 @@ describe('rewrapMasterPasswordFromRecovery', () => {
       await deriveLoginVerifier('brand-new-master-password', 'alice@example.com'),
     );
     expect(atob(body.new_auth_hash)).toHaveLength(32);
+    expect(body.reads_retired_keys).toBe(true);
     expect(JSON.stringify(body)).not.toContain('brand-new-master-password');
     expect(JSON.stringify(body)).not.toContain('RECOVERYKEY');
   });
