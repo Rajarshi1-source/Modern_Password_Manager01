@@ -554,6 +554,11 @@ location /api/ {
 - AWS: https://health.aws.amazon.com/health/status
 
 ### Quick Rollback
+
+Once anyone has replaced a vault key, do not roll the backend back to a release without that
+feature (migration `auth_module/0027`): it does not return the retired keys, so items not yet
+moved to the new key cannot be read until you roll forward again. Fix forward instead.
+
 ```bash
 # Backend
 git revert HEAD

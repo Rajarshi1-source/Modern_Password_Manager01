@@ -103,11 +103,16 @@ def _item_envelope(encrypted_data):
     return parsed
 
 
-def _sealed_under_another_key(encrypted_data, dek_id):
-    """True for a v3 envelope whose key is not ``dek_id``, read the way the
-    browser reads it (parsed, not by its JSON text)."""
+def _sealed_under_retired_key(encrypted_data, row):
+    """True for a v3 envelope under a key ``row`` has retired, read the way the
+    browser reads it (parsed, not by its JSON text). One that names no key may be
+    under any of them; with none retired it can only be under the current one."""
     envelope = _item_envelope(encrypted_data)
-    return envelope is not None and str(envelope.get('dek_id')).lower() != str(dek_id)
+    if envelope is None:
+        return False
+    if not envelope.get('dek_id'):
+        return bool(row.retired_keys)
+    return str(envelope['dek_id']).lower() in {key['dek_id'] for key in row.retired_keys}
 
 
 _client_ip = get_client_ip
@@ -323,7 +328,7 @@ class VaultStaleItemsView(APIView):
 
     def get(self, request):
         row = VaultWrappedDEK.objects.filter(user=request.user).first()
-        if row is None:
+        if row is None or not row.retired_keys:
             return Response({'items': [], 'next': None})
         stale = (
             EncryptedVaultItem.objects
@@ -349,7 +354,7 @@ class VaultStaleItemsView(APIView):
                     'encrypted_data': item.encrypted_data,
                     'updated_at': item.updated_at.isoformat(),
                 }
-                for item in page if _sealed_under_another_key(item.encrypted_data, row.dek_id)
+                for item in page if _sealed_under_retired_key(item.encrypted_data, row)
             ],
             # By page, not by what is left: a row the browser cannot read stays
             # stale, and must not bring it back to the same page for ever.
@@ -384,7 +389,7 @@ class VaultStaleItemsView(APIView):
             # Only forward: a stale device must not move a row back under an old key.
             if dek_ids - {str(row.dek_id)}:
                 return Response({'error': 'invalid items'}, status=400)
-            # Only rows still under another key, as the GET lists them: one
+            # Only rows still under a retired key, as the GET lists them: one
             # already under the current key is an ordinary edit, which must go
             # through the vault API and its sync. Written only over the exact
             # ciphertext checked here.
@@ -392,7 +397,7 @@ class VaultStaleItemsView(APIView):
                 mine = EncryptedVaultItem.objects.filter(
                     id=item_id, user=request.user, updated_at=updated_at)
                 stored = mine.values_list('encrypted_data', flat=True).first()
-                if stored is None or not _sealed_under_another_key(stored, row.dek_id):
+                if stored is None or not _sealed_under_retired_key(stored, row):
                     continue
                 rewritten += mine.filter(encrypted_data=stored).update(
                     encrypted_data=encrypted_data)
