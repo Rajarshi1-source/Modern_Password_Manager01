@@ -136,6 +136,20 @@ class SaveResultsTests(TestCase):
         self.assertFalse(saved.has_vulnerabilities)
         self.assertEqual(saved.vulnerability_count, 0)
 
+    def test_an_older_scan_does_not_undo_a_newer_one(self):
+        # It saw bad-pkg gone; before it saves, a scan that began later finds it vulnerable.
+        def run(cmd, **kwargs):
+            if 'pip_audit' in cmd:
+                self.save(REPORT)
+                return CompletedProcess(cmd, 0, json.dumps(
+                    {'dependencies': [{'name': 'safe-pkg', 'version': '1.0', 'vulns': []}]}), '')
+            return CompletedProcess(cmd, 0, '[]', '')
+        out = StringIO()
+        with patch(RUN, side_effect=run):
+            call_command('check_dependencies', '--save', stdout=out)
+        self.assertIn('Not saved', out.getvalue())
+        self.assertTrue(DependencyVersion.objects.get(name='bad-pkg').has_vulnerabilities)
+
     def test_an_unchanged_package_is_marked_checked(self):
         from datetime import datetime, timezone as tz
         old = datetime(2020, 1, 1, tzinfo=tz.utc)

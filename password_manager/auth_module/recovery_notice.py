@@ -271,13 +271,14 @@ def _lock_period(user):
 
     def reported(event, happened):
         # In the period: first told of, or disputed. A task can run twice, and the second
-        # notice alone says nothing new: the owner had the first one's whole window.
+        # notice alone says nothing new: the owner had the first one's whole window. Not
+        # if the first one's email was not sent: then this is the first they heard of it.
         told = RecoveryNotice.objects.filter(
             user=user, event=event, created_at__gte=happened, cancel_until__gt=F('created_at'))
-        notice = told.order_by('created_at').first()
-        return notice is not None and (
-            notice.created_at >= opened
-            or told.filter(created_at__gte=opened, cancelled_at__isnull=False).exists())
+        recent = told.filter(created_at__gte=opened)
+        return recent.exists() and (
+            not told.filter(created_at__lt=opened, email_sent=True).exists()
+            or recent.filter(cancelled_at__isnull=False).exists())
 
     from .quantum_recovery_models import RecoveryAuditLog
     from .recovery_models_v2 import VaultWrappedDEK

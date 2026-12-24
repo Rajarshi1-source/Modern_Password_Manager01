@@ -863,6 +863,20 @@ class UnlockLockedAccountTests(TestCase):
                 transaction.set_rollback(True)
             self.user.refresh_from_db()
 
+    def test_a_second_notice_counts_when_the_first_was_never_sent(self):
+        from auth_module.models import RecoveryNotice
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                enrolled, _ = self._redelivered(event)
+                first = RecoveryNotice.objects.filter(event=event).earliest('created_at')
+                RecoveryNotice.objects.filter(pk=first.pk).update(email_sent=False)
+                self._lock()
+                self._unlock()
+                enrolled.refresh_from_db()
+                self.assertEqual(enrolled.status, 'revoked')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
     def test_disputing_the_event_itself_from_a_notice_sent_twice_still_reaches_back(self):
         from auth_module.recovery_notice import cancel_from_notice
         for event in ('account_unlocked', 'vault_key_replaced'):

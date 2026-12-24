@@ -68,7 +68,7 @@ docker-compose exec backend python manage.py createsuperuser
 ```bash
 # 1. Backend
 cd password_manager
-python -m venv venv
+python3.12 -m venv venv  # Windows: py -3.12 -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python manage.py migrate
@@ -102,14 +102,13 @@ daphne -p 8001 password_manager.asgi:application
 
 ```bash
 # From the repository root, in the environment from "Manual Setup" above: the script
-# stops without one.
+# stops without one, and must not run in another one if the activation fails.
 # Windows (cmd)
-call password_manager\venv\Scripts\activate.bat
-scripts\setup_ml_training.bat
+call password_manager\venv\Scripts\activate.bat && scripts\setup_ml_training.bat
 
 # Linux/Mac
-source password_manager/venv/bin/activate
-chmod +x scripts/setup_ml_training.sh
+source password_manager/venv/bin/activate && \
+chmod +x scripts/setup_ml_training.sh && \
 ./scripts/setup_ml_training.sh
 ```
 
