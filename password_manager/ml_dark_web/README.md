@@ -54,7 +54,7 @@ pip install -r ml_dark_web/requirements_ml_darkweb.txt && \
 python -m spacy download en_core_web_sm
 
 # Optional: Install pgvector for PostgreSQL
-pip install pgvector
+pip --require-virtualenv install pgvector
 ```
 
 ### 2. Configure Django Settings

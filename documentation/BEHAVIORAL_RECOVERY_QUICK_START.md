@@ -40,6 +40,7 @@ npm install
 
 ```bash
 cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 python manage.py makemigrations behavioral_recovery
 python manage.py migrate behavioral_recovery
 ```

@@ -459,8 +459,8 @@ docker-compose -f docker-compose.prod.yml up -d --scale celery_worker=4
 
 ```bash
 # From the repository root, in the application's virtual environment (the script stops
-# without one). On the production server that is venv/, not password_manager/venv/.
-# Linux/macOS
+# without one).
+# Linux/macOS (on the production server: source venv/bin/activate)
 source password_manager/venv/bin/activate
 chmod +x scripts/setup_ml_training.sh
 ./scripts/setup_ml_training.sh
@@ -475,7 +475,8 @@ scripts\setup_ml_training.bat
 ```bash
 cd password_manager
 
-# Install ML dependencies
+# Installs the ML dependencies and the spaCy model, then trains the BERT classifier and
+# all models.
 # Needs the environment from "Setup Backend"; stops at the first step that fails. On the
 # production server the environment is one level up: source ../venv/bin/activate
 # Windows (cmd): the same lines, with `call venv\Scripts\activate.bat` for the `source` line
@@ -483,15 +484,9 @@ cd password_manager
 # An older environment may hold Safety, which needs filelock<4.
 source venv/bin/activate && \
 pip --require-virtualenv uninstall -y safety && \
-pip install -r ml_dark_web/requirements_ml_darkweb.txt
-
-# Install spaCy model
-python -m spacy download en_core_web_sm
-
-# Train BERT classifier
-python ml_dark_web/training/train_breach_classifier.py --samples 10000 --epochs 10
-
-# Train all models
+pip install -r ml_dark_web/requirements_ml_darkweb.txt && \
+python -m spacy download en_core_web_sm && \
+python ml_dark_web/training/train_breach_classifier.py --samples 10000 --epochs 10 && \
 python ml_dark_web/training/train_all_models.py --models all --samples 10000 --epochs 10
 ```
 
