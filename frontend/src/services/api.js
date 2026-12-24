@@ -2,7 +2,7 @@ import axios from 'axios';
 import DeviceFingerprint from '../utils/deviceFingerprint';
 import { attachGeolocationInterceptor } from './geolocation';
 import { authHeader } from '../utils/authHeader';
-import { clearStoredTokens } from '../utils/authStorage';
+import { clearTokensOfEndedSession } from '../utils/authStorage';
 
 // `x || '30000'` alone has a real gap: the STRING '0' is truthy, so
 // VITE_API_TIMEOUT=0 would survive that fallback and parse to the number 0 --
@@ -82,9 +82,10 @@ api.interceptors.request.use(async (config) => {
 // On a forced logout (401), clear every auth source authHeader() reads — the
 // in-memory tokenStore, plus localStorage accessToken / token / refreshToken —
 // and the device fingerprint, so a stale credential can't be reused after the
-// redirect. Mirrors errorHandler.handleAuthError.
-const clearAuthState = () => {
-  clearStoredTokens();
+// redirect. The 401 is about the session that sent the request: the stored tokens
+// of a newer sign-in, made in another tab, stay.
+const clearAuthState = (error) => {
+  clearTokensOfEndedSession(error.config?.headers?.Authorization);
   DeviceFingerprint.clear();
 };
 
@@ -99,7 +100,7 @@ api.interceptors.response.use(
     // (`_noAuthRedirect`): their 401 means "wrong recovery key", not an
     // expired session, and the page shows it.
     if (error.response && error.response.status === 401 && !error.config?._noAuthRedirect) {
-      clearAuthState();
+      clearAuthState(error);
 
       // Redirect to login if not already there
       if (!window.location.pathname.includes('/login')) {
@@ -313,7 +314,7 @@ const ApiService = {
       
       // Handle authentication errors
       if (error.response.status === 401 && !error.config?._noAuthRedirect) {
-        clearAuthState();
+        clearAuthState(error);
         window.location.href = '/login';
       }
       

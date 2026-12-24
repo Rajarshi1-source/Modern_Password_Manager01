@@ -432,6 +432,18 @@ class TestStaleItems:
         self.item(user, 'not an envelope \\u0073')
         assert [i['id'] for i in client.get(STALE_URL).json()['items']] == [str(row.id)]
 
+    def test_lists_a_stale_row_that_mentions_the_current_key_elsewhere(self, client, user, wrapped):
+        current = str(wrapped.dek_id)
+        sealed = {'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q='}
+        rows = [self.item(user, json.dumps(e, separators=(',', ':'))) for e in (
+            {**sealed, 'dek_id': RETIRED_ID, 'x': {'dek_id': current}},
+            {**sealed, 'x': {'dek_id': current}, 'dek_id': RETIRED_ID},
+            {**sealed, 'dek_id': RETIRED_ID, 'x': f'"dek_id":"{current}"'},
+        )]
+        self.item(user, envelope(current))
+        listed = client.get(STALE_URL).json()['items']
+        assert {i['id'] for i in listed} == {str(row.id) for row in rows}
+
     def test_moves_a_row_that_names_no_key(self, client, user, wrapped):
         row = self.item(user, json.dumps({'v': 'svc-gcm-2', 'iv': 'aXY=', 'ct': 'Y3Q='}))
         listed = client.get(STALE_URL).json()['items']
