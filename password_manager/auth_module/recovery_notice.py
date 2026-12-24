@@ -270,16 +270,26 @@ def _lock_period(user):
     current = period.filter(cancel_until__gt=F('created_at'))
     first = current.order_by('created_at').values_list('created_at', flat=True).first()
     since = first - NOTICE_LAG
+
+    def reported(event, happened):
+        # In the period: first told of, or disputed. A task can run twice, and the second
+        # notice alone says nothing new: the owner had the first one's whole window.
+        told = RecoveryNotice.objects.filter(
+            user=user, event=event, created_at__gte=happened, cancel_until__gt=F('created_at'))
+        notice = told.order_by('created_at').first()
+        return notice is not None and (
+            notice.created_at >= opened
+            or told.filter(created_at__gte=opened, cancelled_at__isnull=False).exists())
+
     # Support's unlock records its own time too (its audit entry, written with it).
     # If that unlock is in the period, whoever got it may have replaced the key and
     # enrolled a factor long before its notice was written, however late that was.
-    if current.filter(event='account_unlocked').exists():
-        from .quantum_recovery_models import RecoveryAuditLog
-        unlocked = RecoveryAuditLog.objects.filter(
-            user=user, event_type='account_unlocked',
-        ).order_by('-timestamp').values_list('timestamp', flat=True).first()
-        if unlocked is not None:
-            since = min(since, unlocked)
+    from .quantum_recovery_models import RecoveryAuditLog
+    unlocked = RecoveryAuditLog.objects.filter(
+        user=user, event_type='account_unlocked',
+    ).order_by('-timestamp').values_list('timestamp', flat=True).first()
+    if unlocked is not None and reported('account_unlocked', unlocked):
+        since = min(since, unlocked)
     # A key replacement records its own time: whoever made it may have enrolled a
     # factor before its notice was written (beyond NOTICE_LAG), or with no notice
     # written at all. So the key's row decides, and the notice only adds a swap
@@ -288,7 +298,7 @@ def _lock_period(user):
     replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
         'key_replaced_at', flat=True).first()
     if replaced is not None and replaced < since and (
-            replaced >= opened or current.filter(event='vault_key_replaced').exists()):
+            replaced >= opened or reported('vault_key_replaced', replaced)):
         since = replaced
     return period.exclude(recovery_factor=None).values('recovery_factor'), since
 

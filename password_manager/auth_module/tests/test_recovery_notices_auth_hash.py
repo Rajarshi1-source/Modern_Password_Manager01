@@ -20,6 +20,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -816,6 +817,44 @@ class UnlockLockedAccountTests(TestCase):
 
     def test_a_superseded_replacement_notice_does_not_cost_the_owner_a_factor(self):
         self._assert_a_superseded_notice_does_not_cost_a_factor('vault_key_replaced')
+
+    def _redelivered(self, event):
+        """Told of the event in time, then its task runs again days later.
+        Returns a factor of the owner's from in between, and the second link."""
+        from auth_module.models import RecoveryNotice
+        from auth_module.recovery_notice import create_notice
+        self._vault()
+        happened = timezone.now() - timedelta(hours=96)
+        self._unlocked_then_replaced(timedelta(hours=96), timedelta(hours=96))
+        told = create_notice(self.user, event)
+        RecoveryNotice.objects.filter(pk=told.pk).update(
+            created_at=happened + timedelta(minutes=1), cancel_until=happened + timedelta(hours=72))
+        owners = self._factor('recovery_key', age=timedelta(hours=94))
+        self._factor('passkey')
+        return owners, create_notice(self.user, event, occurred_at=happened + timedelta(seconds=1)).cancel_link
+
+    def test_a_notice_sent_twice_does_not_cost_the_owner_a_factor(self):
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                owners, _ = self._redelivered(event)
+                self._lock()
+                self._unlock()
+                owners.refresh_from_db()
+                self.assertEqual(owners.status, 'active')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
+    def test_disputing_the_event_itself_from_a_notice_sent_twice_still_reaches_back(self):
+        from auth_module.recovery_notice import cancel_from_notice
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                enrolled, link = self._redelivered(event)
+                self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+                self._unlock()
+                enrolled.refresh_from_db()
+                self.assertEqual(enrolled.status, 'revoked')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
 
     def test_a_factor_named_by_a_superseded_notice_is_still_revoked(self):
         from auth_module.recovery_notice import create_notice

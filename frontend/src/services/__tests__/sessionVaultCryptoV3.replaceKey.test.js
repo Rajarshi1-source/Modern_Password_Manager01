@@ -58,6 +58,28 @@ async function signIn() {
   await v3.unlockWithMasterPassword(PASSWORD);
 }
 
+describe('a recovery factor built while the key is replaced elsewhere', () => {
+  it.each(['enrollRecoveryFactor', 'buildRecoveryFactorEnvelope'])(
+    '%s names the key it wrapped, not the one signed in with since',
+    async (build) => {
+      vi.clearAllMocks();
+      v3.clearSessionKey();
+      await enroll();
+      let answer;
+      vi.mocked(axios.get).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      const pending = v3[build]({ factorType: 'recovery_key', secret: 'KEY', masterPassword: PASSWORD });
+      const old = { ...server };
+      vi.mocked(axios.get).mockResolvedValueOnce(
+        { data: { enrolled: true, blob: old.blob, dek_id: SECOND_ID, retired_keys: [] } });
+      await v3.unlockWithMasterPassword(PASSWORD);
+      if (build === 'enrollRecoveryFactor') vi.mocked(axios.post).mockResolvedValueOnce({ data: {} });
+      answer({ data: { enrolled: true, ...old } });
+      const built = await pending;
+      expect(built ? built.dekId : vi.mocked(axios.post).mock.calls.at(-1)[1].dek_id).toBe(FIRST_ID);
+    },
+  );
+});
+
 describe('replaceVaultKey', () => {
   beforeEach(async () => {
     vi.clearAllMocks();

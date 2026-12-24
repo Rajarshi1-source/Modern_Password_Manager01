@@ -13,6 +13,7 @@ from shared.management.commands.check_dependencies import Command
 from shared.models import DependencyVersion
 
 RUN = 'shared.management.commands.check_dependencies.subprocess.run'
+INSTALLED = 'shared.management.commands.check_dependencies.metadata.version'
 REPORT = {
     'dependencies': [
         {'name': 'safe-pkg', 'version': '1.0', 'vulns': []},
@@ -91,11 +92,19 @@ class CheckDependenciesTests(SimpleTestCase):
             {'id': 'CVE-C', 'fix_versions': ['2.2.1'], 'aliases': [], 'description': ''},
         ]}]}
         out = StringIO()
-        with fake_run(CompletedProcess([], 1, json.dumps(report), '')) as run:
+        with fake_run(CompletedProcess([], 1, json.dumps(report), '')) as run, \
+                patch(INSTALLED, return_value='3.0.0'):
             call_command('check_dependencies', '--fix', stdout=out)
         installs = [c.args[0] for c in run.call_args_list if 'install' in c.args[0]]
         self.assertEqual(installs, [[sys.executable, '-m', 'pip', 'install', '--upgrade', 'django==3.0.8']])
         self.assertIn('no fix above 3.0.0 for CVE-C', out.getvalue())
+
+    def test_fix_leaves_a_package_updated_since_the_scan_alone(self):
+        for installed, updates in (('1.0', 1), ('1.1', 0), ('1.10', 0)):
+            with self.subTest(installed), patch(INSTALLED, return_value=installed), \
+                    fake_run(CompletedProcess([], 1, json.dumps(REPORT), '')) as run:
+                call_command('check_dependencies', '--fix', stdout=StringIO())
+                self.assertEqual(sum('install' in c.args[0] for c in run.call_args_list), updates)
 
     def test_severity_does_not_read_rce_in_resource(self):
         for description, severity in (
