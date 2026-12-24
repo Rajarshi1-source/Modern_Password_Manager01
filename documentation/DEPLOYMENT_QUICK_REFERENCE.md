@@ -78,6 +78,12 @@ vault whose key was replaced, so its users could not open that vault until the f
 A page that is already open is refused the same way until it is reloaded. That is on purpose: an
 older page shows an item it cannot read as empty, and saving it would lose the item.
 
+Do not start while the Celery `default` queue is backed up; let the workers empty it first. This
+prints nothing once no job waits (`-n`: the database in `CELERY_BROKER_URL`):
+`redis-cli -n 1 --scan --pattern 'default*'`. A security notice queued by a release from before key
+replacement does not say when its event happened. If support unlocks the account while it waits, its
+"this wasn't me" link still works afterwards, and following it locks the account again.
+
 Then update every backend (the optional `backend-onion` too) in the same rollout, and do not leave
 it half done. Through a backend still on the older release, a vault whose key was replaced does not
 open until that backend is updated; nothing is lost. After 3 days or more like that, an open older

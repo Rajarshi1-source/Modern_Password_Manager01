@@ -673,7 +673,8 @@ export const AuthProvider = ({ children }) => {
       return newAccessToken;
     } catch (error) {
       console.error('Token refresh failed:', error);
-      logout();
+      // The session stored now is another one: not this refresh's to end.
+      if (!(error instanceof SessionChangedError)) logout();
       throw error;
     }
   }, [logout]);
