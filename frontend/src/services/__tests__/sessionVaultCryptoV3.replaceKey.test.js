@@ -104,6 +104,28 @@ describe('replaceVaultKey', () => {
     await expect(v3.decryptItem(JSON.stringify({ ...sealed, dek_id: SECOND_ID }))).rejects.toThrow();
   });
 
+  it('keeps older items readable when a signed-in session recovers the key it holds', async () => {
+    const oldRow = await v3.encryptItem({ secret: 'old row' });
+    await replace(SECOND_ID);
+    await signIn();
+    vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: true, ...server } });
+    const { blob } = await v3.buildRecoveryFactorEnvelope({ secret: 'KEY', masterPassword: PASSWORD });
+
+    await v3.unlockWithRecoveryFactor(blob, 'KEY', SECOND_ID);
+    await expect(v3.decryptItem(oldRow)).resolves.toEqual({ secret: 'old row' });
+
+    vi.mocked(axios.post).mockResolvedValueOnce({ data: {} });
+    await v3.rewrapMasterPasswordFromRecovery({
+      factorBlob: blob, recoverySecret: 'KEY', newPassword: 'another-password',
+      dekId: SECOND_ID, username: USERNAME, factorType: 'recovery_key',
+    });
+    await expect(v3.decryptItem(oldRow)).resolves.toEqual({ secret: 'old row' });
+
+    // Another key does not inherit them.
+    await v3.unlockWithRecoveryFactor(blob, 'KEY', THIRD_ID);
+    expect(v3.hasRetiredKeys()).toBe(false);
+  });
+
   it('leaves the session locked, since the server ended it', async () => {
     await replace(SECOND_ID);
     expect(v3.hasSessionKey()).toBe(false);

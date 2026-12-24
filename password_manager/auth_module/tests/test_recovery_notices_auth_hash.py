@@ -844,6 +844,25 @@ class UnlockLockedAccountTests(TestCase):
                 transaction.set_rollback(True)
             self.user.refresh_from_db()
 
+    def test_a_notice_sent_twice_does_not_begin_the_period(self):
+        # The second one comes four hours before the reset the owner cancels, and a
+        # factor was enrolled just before it.
+        from auth_module.models import RecoveryNotice
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                self._redelivered(event)
+                again = timezone.now() - timedelta(hours=4)
+                second = RecoveryNotice.objects.filter(event=event).latest('created_at')
+                RecoveryNotice.objects.filter(pk=second.pk).update(
+                    created_at=again, cancel_until=again + timedelta(hours=72))
+                owners = self._factor('social_mesh', age=timedelta(hours=4, minutes=30))
+                self._lock()
+                self._unlock()
+                owners.refresh_from_db()
+                self.assertEqual(owners.status, 'active')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
     def test_disputing_the_event_itself_from_a_notice_sent_twice_still_reaches_back(self):
         from auth_module.recovery_notice import cancel_from_notice
         for event in ('account_unlocked', 'vault_key_replaced'):

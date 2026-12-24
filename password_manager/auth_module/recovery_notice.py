@@ -268,8 +268,6 @@ def _lock_period(user):
     # its link at once): its event is older than its date, and that unlock settled it.
     # A factor it says a recovery used still counts below.
     current = period.filter(cancel_until__gt=F('created_at'))
-    first = current.order_by('created_at').values_list('created_at', flat=True).first()
-    since = first - NOTICE_LAG
 
     def reported(event, happened):
         # In the period: first told of, or disputed. A task can run twice, and the second
@@ -281,24 +279,32 @@ def _lock_period(user):
             notice.created_at >= opened
             or told.filter(created_at__gte=opened, cancelled_at__isnull=False).exists())
 
-    # Support's unlock records its own time too (its audit entry, written with it).
-    # If that unlock is in the period, whoever got it may have replaced the key and
-    # enrolled a factor long before its notice was written, however late that was.
     from .quantum_recovery_models import RecoveryAuditLog
+    from .recovery_models_v2 import VaultWrappedDEK
     unlocked = RecoveryAuditLog.objects.filter(
         user=user, event_type='account_unlocked',
     ).order_by('-timestamp').values_list('timestamp', flat=True).first()
-    if unlocked is not None and reported('account_unlocked', unlocked):
+    replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
+        'key_replaced_at', flat=True).first()
+    unlock_reported = unlocked is not None and reported('account_unlocked', unlocked)
+    swap_reported = replaced is not None and reported('vault_key_replaced', replaced)
+    # Nor does that second notice begin the period. (The lock's own notice was
+    # disputed, so it always stays, and there is a first.)
+    if unlocked is not None and not unlock_reported:
+        current = current.exclude(event='account_unlocked', created_at__gte=unlocked)
+    if replaced is not None and not swap_reported:
+        current = current.exclude(event='vault_key_replaced', created_at__gte=replaced)
+    since = current.order_by('created_at').values_list('created_at', flat=True).first() - NOTICE_LAG
+    # Support's unlock records its own time too (its audit entry, written with it).
+    # If that unlock is in the period, whoever got it may have replaced the key and
+    # enrolled a factor long before its notice was written, however late that was.
+    if unlock_reported:
         since = min(since, unlocked)
     # A key replacement records its own time: whoever made it may have enrolled a
     # factor before its notice was written (beyond NOTICE_LAG), or with no notice
     # written at all. So the key's row decides, and the notice only adds a swap
     # from before the period that was reported in it.
-    from .recovery_models_v2 import VaultWrappedDEK
-    replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
-        'key_replaced_at', flat=True).first()
-    if replaced is not None and replaced < since and (
-            replaced >= opened or reported('vault_key_replaced', replaced)):
+    if replaced is not None and replaced < since and (replaced >= opened or swap_reported):
         since = replaced
     return period.exclude(recovery_factor=None).values('recovery_factor'), since
 
