@@ -15,7 +15,7 @@ import { test, expect } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { signupAndLogin } from './helpers/auth.js';
+import { navigateInApp, signupAndLogin } from './helpers/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = process.env.BASE_URL || 'http://localhost:5173';
@@ -75,12 +75,6 @@ from vault.models.vault_models import EncryptedVaultItem
 n = EncryptedVaultItem.objects.filter(id=${JSON.stringify(id)}).update(encrypted_data=${JSON.stringify(encryptedData)})
 print(json.dumps(n))
 `);
-
-// goto would drop the in-memory vault session the owner just unlocked.
-const navigateInApp = (page, to) => page.evaluate((target) => {
-  window.history.pushState({}, '', target);
-  window.dispatchEvent(new PopStateEvent('popstate'));
-}, to);
 
 async function signIn(browser, email, password) {
   const page = await (await browser.newContext()).newPage();

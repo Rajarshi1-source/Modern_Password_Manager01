@@ -38,7 +38,7 @@ import { test, expect } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { signupAndLogin } from './helpers/auth.js';
+import { navigateInApp, signupAndLogin } from './helpers/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,6 +75,7 @@ async function logout(page) {
 
 test.describe('Layered Recovery — Tier 1 (Recovery Key)', () => {
   test('enroll, logout, recover, vault still readable', async ({ page }) => {
+    test.setTimeout(180000);
     // isValidEmail's dev/test-user carve-out (App.jsx) accepts any
     // "@...test..." address outside production; @gmail.com is otherwise
     // required, which a disposable e2e address can't satisfy.
@@ -91,7 +92,7 @@ test.describe('Layered Recovery — Tier 1 (Recovery Key)', () => {
 
     await signupUser(page, { email, password });
 
-    await page.goto(`${BASE_URL}/recovery/key/enroll-v2`);
+    await navigateInApp(page, '/recovery/key/enroll-v2');
     await page.fill('[data-testid="rk-enroll-master-password"]', password);
     await page.click('[data-testid="rk-enroll-start"]');
 
@@ -99,8 +100,12 @@ test.describe('Layered Recovery — Tier 1 (Recovery Key)', () => {
     expect(keyText.replace(/\s/g, '')).toMatch(RECOVERY_KEY_REGEX);
 
     await page.fill('[data-testid="rk-confirm-phrase"]', 'I have saved this key');
-    await page.click('[data-testid="rk-enroll-save"]');
-    await expect(page.locator('[data-testid="rk-enroll-success"]')).toBeVisible();
+    // Retried because the login's own unlock finishes after the sign-in marker.
+    const save = page.locator('[data-testid="rk-enroll-save"]');
+    await expect(async () => {
+      if (await save.isVisible()) await save.click({ timeout: 5000 });
+      await expect(page.locator('[data-testid="rk-enroll-success"]')).toBeVisible({ timeout: 15000 });
+    }).toPass({ timeout: 60000 });
 
     // ── NETWORK-ZK ASSERTION ────────────────────────────────────────
     // The recovery key was generated client-side and shown on screen,
@@ -130,6 +135,7 @@ test.describe('Layered Recovery — Tier 1 (Recovery Key)', () => {
 
 test.describe('Layered Recovery — Tier 3 (Time-Locked)', () => {
   test('enroll, initiate, fast-forward, release, recover', async ({ page }) => {
+    test.setTimeout(180000);
     const email = `tier3-${Date.now()}@test.com`;
     const password = 'Tier3MasterPw!';
     const newPassword = 'Tier3NewPw!';
@@ -137,22 +143,36 @@ test.describe('Layered Recovery — Tier 3 (Time-Locked)', () => {
     await signupUser(page, { email, password });
 
     // Capture the .dlrec download produced during enrollment.
-    const downloadPromise = page.waitForEvent('download');
-    await page.goto(`${BASE_URL}/recovery/time-lock/enroll`);
-    await page.fill('[data-testid="tl-enroll-master-password"]', password);
-    await page.click('[data-testid="tl-enroll-generate"]');
-    const download = await downloadPromise;
-    const dlrecPath = await download.path();
-    expect(dlrecPath).toBeTruthy();
-    await page.click('[data-testid="tl-enroll-confirm"]');
-    await expect(page.locator('[data-testid="tl-enroll-success"]')).toBeVisible();
+    const enroll = async () => {
+      await navigateInApp(page, '/');
+      await navigateInApp(page, '/recovery/time-lock/enroll');
+      await page.fill('[data-testid="tl-enroll-master-password"]', password);
+      let dlrecPath;
+      // Retried because the login's own unlock finishes after the sign-in marker.
+      await expect(async () => {
+        const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
+        await page.click('[data-testid="tl-enroll-generate"]');
+        dlrecPath = await (await downloadPromise).path();
+      }).toPass({ timeout: 60000 });
+      expect(dlrecPath).toBeTruthy();
+      await page.click('[data-testid="tl-enroll-confirm"]');
+      await expect(page.locator('[data-testid="tl-enroll-success"]')).toBeVisible();
+      return dlrecPath;
+    };
+    const retiredPath = await enroll();
+    const dlrecPath = await enroll();
 
     await logout(page);
 
-    await page.goto(`${BASE_URL}/recovery/time-lock/recover`);
-    await page.fill('[data-testid="tl-recover-username"]', email);
-    await page.setInputFiles('[data-testid="tl-recover-file"]', dlrecPath);
-    await page.click('[data-testid="tl-recover-begin"]');
+    const begin = async (file) => {
+      await page.goto(`${BASE_URL}/recovery/time-lock/recover`);
+      await page.fill('[data-testid="tl-recover-username"]', email);
+      await page.setInputFiles('[data-testid="tl-recover-file"]', file);
+      await page.click('[data-testid="tl-recover-begin"]');
+    };
+    await begin(retiredPath);
+    // The delay clock runs once the page is waiting.
+    await expect(page.locator('[data-testid="tl-recover-release-after"]')).toBeVisible();
 
     // Fast-forward release_after via Django mgmt command. advance_time_lock
     // does `User.objects.get(username=...)`, and username == email (see
@@ -160,11 +180,15 @@ test.describe('Layered Recovery — Tier 3 (Time-Locked)', () => {
     // runner resolves the management command path relative to repo root.
     const repoRoot = path.resolve(__dirname, '..', '..');
     execFileSync(
-      'python',
+      process.env.E2E_PYTHON || 'python',
       ['manage.py', 'advance_time_lock', email, '--hours', '169'],
       { cwd: path.join(repoRoot, 'password_manager'), stdio: 'inherit' },
     );
 
+    // The retired file must not use up the share, which is given out once.
+    await page.click('[data-testid="tl-recover-poll"]');
+    await expect(page.getByRole('alert').filter({ hasText: 'from an earlier setup' })).toBeVisible();
+    await begin(dlrecPath);
     await page.click('[data-testid="tl-recover-poll"]');
     await page.fill('[data-testid="tl-recover-new-password"]', newPassword);
     await page.fill('[data-testid="tl-recover-confirm-new-password"]', newPassword);

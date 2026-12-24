@@ -33,6 +33,7 @@ pip install -r requirements.txt -r ml_dark_web/requirements_ml_darkweb.txt && \
 python -m spacy download en_core_web_sm
 
 # Optional: Install pgvector for PostgreSQL
+source venv/bin/activate && \
 pip --require-virtualenv install pgvector
 ```
 
