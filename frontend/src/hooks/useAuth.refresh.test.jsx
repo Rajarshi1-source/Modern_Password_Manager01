@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { AxiosError } from 'axios';
-import './useAuth';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { AuthProvider, useAuth } from './useAuth';
 import ApiService from '../services/api';
 
 const REFRESH_URL = '/api/auth/token/refresh/';
@@ -97,5 +98,24 @@ describe('a token refresh that outlives its session', () => {
     expect(await first).toBe(401);
     expect(stored()).toEqual([null, null]);
     expect(window.location.href).toBe('/');
+  });
+
+  it.each([
+    ['refused', 401, {}],
+    ['answered', 200, { access: 'late-access', refresh: 'late-refresh' }],
+  ])('leaves it alone in a refresh the app asked for, when %s', async (_name, status, data) => {
+    localStorage.setItem('accessToken', 'valid-access');
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    const asked = result.current.refreshToken().catch((err) => err);
+    await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+    signIn('new');
+    await act(async () => {
+      refresh(status, data);
+      expect(await asked).toBeInstanceOf(Error);
+    });
+    expect(stored()).toEqual(['new-access', 'new-refresh']);
+    expect(axios.defaults.adapter.mock.calls.map(([config]) => config.url))
+      .not.toContain('/api/auth/token/blacklist/');
   });
 });
