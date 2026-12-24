@@ -267,6 +267,30 @@ class TestTimeLocked:
         assert r.status_code == 200
         assert base64.b64decode(r.json()['server_half']) == b'opaque-share-bytes'
 
+    def test_a_page_from_an_earlier_enrollment_does_not_use_up_the_share(self, user, db):
+        cache.clear()
+
+        def start():
+            rec = TimeLockedRecovery.objects.create(
+                user=user, server_half=b'opaque-share-bytes', half_metadata={}, is_active=True)
+            r = APIClient().post(self.INITIATE, {'username': user.username}, format='json')
+            return rec, r.json()['release_after']
+
+        old, old_started = start()
+        TimeLockedRecovery.objects.filter(pk=old.pk).update(is_active=False)
+        new, _ = start()
+        TimeLockedRecovery.objects.filter(pk=new.pk).update(release_after=timezone.now())
+        body = {'username': user.username, 'reads_retired_keys': True}
+        r = APIClient().post(self.RELEASE, {**body, 'started_release_after': old_started}, format='json')
+        assert r.status_code == 409
+        new.refresh_from_db()
+        assert new.is_active and new.completed_at is None
+        # Starting again tells the page of the current one, which it can then finish.
+        started = APIClient().post(self.INITIATE, {'username': user.username}, format='json').json()
+        r = APIClient().post(
+            self.RELEASE, {**body, 'started_release_after': started['release_after']}, format='json')
+        assert r.status_code == 200
+
     def test_canary_ack_cancels_recovery(self, user, db):
         rec = TimeLockedRecovery.objects.create(
             user=user, server_half=b'x', half_metadata={},

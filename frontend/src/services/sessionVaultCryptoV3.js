@@ -290,9 +290,11 @@ async function reimportNonExtractable(extractableKey) {
 
 // Before a recovered DEK is installed: a signed-in session that recovers the key it
 // already holds keeps the replaced keys, which are sealed under it. Another key
-// cannot open them, and gets its own at the next sign-in.
-function dropRetiredKeysOfOtherDEK(dekId) {
+// cannot open them, and gets its own at the next sign-in. The envelope goes with them:
+// it holds the previous key, and must not be paired with the new one's id.
+function dropStateOfOtherDEK(dekId) {
   if (dekId === sessionDEKId) return;
+  sessionWrappedBlob = null;
   sessionRetiredKeys = [];
   retiredKeyCache = new Map();
 }
@@ -567,7 +569,7 @@ export async function buildRecoveryFactorEnvelope({ secret, masterPassword }) {
  */
 export async function unlockWithRecoveryFactor(blob, secret, dekId) {
   sessionDEK = await unwrapDEK(blob, secret, { extractable: false });
-  dropRetiredKeysOfOtherDEK(dekId);
+  dropStateOfOtherDEK(dekId);
   sessionDEKId = dekId;
   sessionGeneration += 1;
   return sessionDEK;
@@ -685,7 +687,7 @@ export async function rewrapMasterPasswordFromRecovery({
 
   // Install the same DEK as the live session key, non-extractable.
   sessionDEK = await reimportNonExtractable(dekX);
-  dropRetiredKeysOfOtherDEK(dekId);
+  dropStateOfOtherDEK(dekId);
   sessionDEKId = dekId;
   sessionGeneration += 1;
   // Same reasoning as `changeMasterPassword`: `newPassword` is now the

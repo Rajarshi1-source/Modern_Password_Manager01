@@ -74,6 +74,7 @@ sudo apt-get update
 sudo apt-get install -y \
     python3.12 \
     python3.12-dev \
+    python3.12-venv \
     python3-pip \
     redis-server \
     postgresql-15 \
@@ -94,11 +95,15 @@ sudo make install
 ### Python Packages
 
 ```bash
-# In the environment the services below run from; stops at the first step that fails.
+# In the environment the services below run from, created here if it does not exist;
+# stops at the first step that fails.
 # An older environment may hold Safety, which needs filelock<4.
+{ [ -e /opt/venv/bin/activate ] || {
+    sudo install -d -o "$USER" /opt/venv && python3.12 -m venv /opt/venv; }; } && \
 source /opt/venv/bin/activate && \
 pip --require-virtualenv uninstall -y safety && \
-pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt && \
+pip install -r password_manager/requirements.txt \
+    -r password_manager/ml_dark_web/requirements_ml_darkweb.txt && \
 pip install gunicorn daphne channels-redis
 ```
 
