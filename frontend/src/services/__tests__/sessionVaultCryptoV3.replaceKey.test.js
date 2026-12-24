@@ -244,6 +244,47 @@ describe('replaceVaultKey', () => {
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).resolves.toMatchObject({ sentWith: 'Bearer mine' });
   });
 
+  it('installs nothing from a sign-in another one has replaced', async () => {
+    const mine = { data: { enrolled: true, ...server } };
+    v3.clearSessionKey();
+    for (const password of [PASSWORD, 'wrong']) {
+      let answer;
+      vi.mocked(axios.get).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      const stale = v3.unlockWithMasterPassword(password);
+      v3.clearSessionKey(); // signed out while the request was out...
+      vi.mocked(axios.get).mockResolvedValueOnce(mine);
+      await expect(v3.unlockWithMasterPassword('after-reset')).rejects.toThrow('Incorrect password'); // ...and in again
+      answer({ data: { ...mine.data, dek_id: THIRD_ID, blob: { ...server.blob, salt: 'AAAA' } } });
+      await expect(stale).rejects.toThrow('session changed');
+      expect(v3.hasSessionKey()).toBe(false);
+      // The envelope kept for the replace form is still the current session's.
+      const key = await v3.openKeyToReplace('after-reset', PASSWORD);
+      expect(key.dekId).toBe(FIRST_ID);
+    }
+
+    // Signed out during the unwrap instead: a wrong password is not reported either.
+    for (const password of [PASSWORD, 'wrong']) {
+      vi.mocked(axios.get).mockResolvedValueOnce(mine);
+      const stale = v3.unlockWithMasterPassword(password);
+      const unwrap = vi.spyOn(window.crypto.subtle, 'unwrapKey')
+        .mockImplementationOnce(async (...args) => {
+          v3.clearSessionKey();
+          unwrap.mockRestore();
+          return window.crypto.subtle.unwrapKey(...args);
+        });
+      await expect(stale).rejects.toThrow('session changed');
+      expect(v3.hasSessionKey()).toBe(false);
+    }
+  });
+
+  it('enrolls nobody else after a sign-out', async () => {
+    vi.mocked(axios.put).mockClear();
+    const stale = v3.enrollWithMasterPassword(PASSWORD);
+    v3.clearSessionKey();
+    await expect(stale).rejects.toThrow('session changed');
+    expect(axios.put).not.toHaveBeenCalled();
+  });
+
   it('refuses for an account with no vault key', async () => {
     v3.clearSessionKey();
     vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: false } });

@@ -89,7 +89,10 @@ describe('clearTokensOfEndedSession', () => {
   });
 
   it('keeps the sign-in another tab has made since', () => {
+    // Also when the ended session kept its own token in memory (cookie sign-in).
+    setAccessToken('ended');
     clearTokensOfEndedSession('Bearer ended');
+    expect(getAccessToken()).toBeNull();
     expect(localStorage.getItem('accessToken')).toBe('stored');
     expect(localStorage.getItem('refreshToken')).toBe('r');
   });

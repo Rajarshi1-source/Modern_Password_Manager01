@@ -85,10 +85,12 @@ redis-server
 
 # 4. Celery Worker (new terminal)
 cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 celery -A password_manager worker -l info
 
 # 5. WebSocket Server (new terminal)
 cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 daphne -p 8001 password_manager.asgi:application
 ```
 
