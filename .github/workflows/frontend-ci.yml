@@ -300,6 +300,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       
+      # Re-running an old run would publish its old frontend. To go back on purpose,
+      # use `vercel rollback`.
+      - name: Stop if main has a newer frontend
+        run: |
+          git fetch -q --depth=1 origin main
+          git diff --quiet HEAD FETCH_HEAD -- frontend/ || {
+            echo "main has a newer frontend than $GITHUB_SHA. Deploy that one."; exit 1; }
+
       - name: Deploy to Vercel
         uses: amondnet/vercel-action@de09aeac2ace6599ec9b11ef87558759a496bac4 # v42.3.0
         with:
