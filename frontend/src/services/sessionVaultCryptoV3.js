@@ -288,9 +288,19 @@ async function reimportNonExtractable(extractableKey) {
   );
 }
 
+// A check for work that spans awaits: throws once the session it began in was
+// signed out or replaced, so its result is not installed into the next one.
+function requireSameSession() {
+  const generation = sessionGeneration;
+  return () => {
+    if (generation !== sessionGeneration) throw new Error('The session changed while the vault was opening.');
+  };
+}
+
 // ─── Public API: enrollment / login / change-password ─────────────
 
 export async function enrollWithMasterPassword(masterPassword) {
+  const checkSession = requireSameSession();
   const dek = await window.crypto.subtle.generateKey(
     { name: 'AES-GCM', length: 256 },
     true, // extractable for wrapKey
@@ -299,10 +309,13 @@ export async function enrollWithMasterPassword(masterPassword) {
   const saltBytes = randomBytes(16);
   const kek = await deriveKEK(masterPassword, saltBytes);
   const blob = await wrapDEK(dek, kek, DEFAULT_KDF, saltBytes);
+  checkSession(); // this would enroll whoever is signed in now
   const { data } = await axios.put(WRAPPED_DEK_URL, { blob });
   // Re-import as non-extractable; nothing references the original
   // extractable handle after this point.
-  sessionDEK = await reimportNonExtractable(dek);
+  const sealedDek = await reimportNonExtractable(dek);
+  checkSession();
+  sessionDEK = sealedDek;
   sessionDEKId = data.dek_id;
   sessionWrappedBlob = blob;
   sessionRetiredKeys = [];
@@ -312,13 +325,17 @@ export async function enrollWithMasterPassword(masterPassword) {
 }
 
 export async function unlockWithMasterPassword(masterPassword) {
+  const checkSession = requireSameSession();
   lockedEnvelope = null; // may be another account's, if this request fails
   const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
+  checkSession();
   if (!data.enrolled) {
     throw new Error('NOT_ENROLLED');
   }
   lockedEnvelope = data;
-  sessionDEK = await unwrapDEK(data.blob, masterPassword, { extractable: false });
+  // Also when the unwrap fails: a wrong password is then not this session's news.
+  const dek = await unwrapDEK(data.blob, masterPassword, { extractable: false }).finally(checkSession);
+  sessionDEK = dek;
   sessionDEKId = data.dek_id;
   sessionWrappedBlob = data.blob;
   sessionRetiredKeys = Array.isArray(data.retired_keys) ? data.retired_keys : [];

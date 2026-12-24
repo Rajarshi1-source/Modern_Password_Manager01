@@ -78,6 +78,12 @@ vault whose key was replaced, so its users could not open that vault until the f
 A page that is already open is refused the same way until it is reloaded. That is on purpose: an
 older page shows an item it cannot read as empty, and saving it would lose the item.
 
+Then update every backend (the optional `backend-onion` too) in the same rollout, and do not leave
+it half done. Through a backend still on the older release, a vault whose key was replaced does not
+open until that backend is updated; nothing is lost. After 3 days or more like that, an open older
+page could also use up a time-locked recovery without finishing it, and the owner would have to
+enroll that factor again.
+
 ### Frontend Deployment
 ```bash
 # 1. Navigate to frontend
@@ -325,7 +331,8 @@ jobs:
           script: |
             set -e
             cd /opt/password_manager
-            git pull origin main
+            git fetch origin main
+            git merge --ff-only ${{ github.sha }}  # the commit checked above, not a newer one
             source venv/bin/activate
             pip --require-virtualenv uninstall -y safety
             pip install -r password_manager/requirements.txt
@@ -345,6 +352,11 @@ on:
     branches: [main]
     paths:
       - 'frontend/**'
+
+# One at a time, so an older build cannot finish last and replace a newer one.
+concurrency:
+  group: frontend-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:

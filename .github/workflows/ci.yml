@@ -623,7 +623,16 @@ jobs:
 
       - name: Deploy to Kubernetes (Staging)
         run: |
-          # Frontend first, and wait for it: a new backend refuses some requests of
+          # Workers before the backend, as in production, if staging runs any.
+          worker=$(kubectl get deployment/celery-worker -n password-manager-staging --ignore-not-found -o name)
+          if [ -n "${worker}" ]; then
+            kubectl set image deployment/celery-worker \
+              celery-worker=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
+              -n password-manager-staging
+            kubectl rollout status deployment/celery-worker -n password-manager-staging --timeout=300s
+          fi
+
+          # The frontend next, and wait for it: a new backend refuses some requests of
           # an older frontend.
           kubectl set image deployment/frontend \
             frontend=${{ needs.setup.outputs.frontend_image }}:${{ github.sha }} \
@@ -997,11 +1006,7 @@ jobs:
           kubectl rollout undo deployment/websocket -n password-manager
           kubectl rollout undo deployment/celery-beat -n password-manager
 
-          # The frontend after the backend, the reverse of the deploy: an older
-          # frontend is refused by a newer backend.
           kubectl rollout status deployment/backend -n password-manager --timeout=300s
-          kubectl rollout undo deployment/frontend -n password-manager
-          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
 
       # The deploy job rolls backend-onion and tor FORWARD on every release, so
       # a rollback that skips them leaves the onion listener serving the new
@@ -1031,7 +1036,14 @@ jobs:
             fi
           done
 
-      # Last, after both backends (clearnet and onion): an older worker cannot run
+      # After both backends (clearnet and onion), the reverse of the deploy: a newer
+      # backend refuses some requests of an older frontend.
+      - name: Rollback frontend
+        run: |
+          kubectl rollout undo deployment/frontend -n password-manager
+          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
+
+      # Last, also after both backends: an older worker cannot run
       # every job a newer backend queues, and would lose a recovery notice.
       - name: Rollback Celery workers
         run: |

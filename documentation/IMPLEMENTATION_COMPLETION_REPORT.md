@@ -455,6 +455,7 @@ python train_all_models.py --models breach_classifier --samples 5000 --epochs 5
    ```bash
    # Terminal 1: Backend
    cd password_manager
+   source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
    python manage.py runserver
    
    # Terminal 2: Frontend
@@ -462,9 +463,13 @@ python train_all_models.py --models breach_classifier --samples 5000 --epochs 5
    npm run dev
    
    # Terminal 3: Celery
+   cd password_manager
+   source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
    celery -A password_manager worker -l info
    
    # Terminal 4: WebSocket
+   cd password_manager
+   source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
    daphne -p 8001 password_manager.asgi:application
    ```
 
