@@ -42,12 +42,15 @@ function bytesToHex(bytes) {
  * @param {object} args
  * @param {string} args.username  - Account the file is bound to.
  * @param {Uint8Array} args.halfA - The user's share of the recovery seed.
+ * @param {string} args.fileId    - Random id the server also stores: it tells this
+ *   enrollment's file from an earlier one, and reveals nothing about the seed.
  */
-function downloadDlrecFile({ username, halfA }) {
+function downloadDlrecFile({ username, halfA, fileId }) {
   const payload = {
     v: DLREC_VERSION,
     username,
     halfA: _b64.encode(halfA),
+    fileId,
     createdAt: new Date().toISOString(),
     warning:
       'Keep this file offline. Combined with your account it is the only way ' +
@@ -104,7 +107,7 @@ export default function TimeLockedEnroll({ username, onSuccess }) {
   // first). Held in a ref because there is nothing render-dependent
   // here — and refs avoid the React-warning about storing
   // non-serialisable objects in state.
-  const halfARef = useRef(null);
+  const fileRef = useRef(null);
 
   /**
    * Run the full enroll sequence: split a fresh seed, persist the
@@ -124,6 +127,7 @@ export default function TimeLockedEnroll({ username, onSuccess }) {
     }
     setBusy(true);
     setError('');
+    const fileId = bytesToHex(window.crypto.getRandomValues(new Uint8Array(16)));
     try {
       const timeSeed = window.crypto.getRandomValues(new Uint8Array(32));
       const seedHex = bytesToHex(timeSeed);
@@ -158,12 +162,13 @@ export default function TimeLockedEnroll({ username, onSuccess }) {
       //     endpoint will require later.
       await recoveryFactorService.enrollTimeLockBundle({
         serverHalf: _b64.encode(halfB),
-        halfMetadata: { v: DLREC_VERSION },
+        halfMetadata: { v: DLREC_VERSION, file_id: fileId },
         dekId,
         blob,
         factorMeta: { v: DLREC_VERSION },
         authHash,
       });
+      fileRef.current = { username, halfA, fileId };
     } catch (err) {
       setError(err?.message || 'Enrollment failed.');
       setBusy(false);
@@ -185,10 +190,9 @@ export default function TimeLockedEnroll({ username, onSuccess }) {
     //     enrolled the matching wdek + server-half pair. Wrap the
     //     download in its own try/catch and surface the failure on
     //     the next phase rather than the previous one.
-    halfARef.current = halfA;
     let downloadError = null;
     try {
-      downloadDlrecFile({ username, halfA });
+      downloadDlrecFile(fileRef.current);
     } catch (err) {
       downloadError = err?.message
         || 'Download did not start automatically. Use "Download again".';
@@ -246,7 +250,8 @@ export default function TimeLockedEnroll({ username, onSuccess }) {
         <p>
           Your <code>.dlrec</code> file should have downloaded just now. Move it to a
           location only you can reach (USB drive, encrypted backup, etc.) — not your
-          regular synced documents folder.
+          regular synced documents folder. Delete any older <code>.dlrec</code> file: it
+          no longer works.
         </p>
         <p>
           If your browser blocked the download, use <em>Download again</em> below — this
@@ -256,12 +261,12 @@ export default function TimeLockedEnroll({ username, onSuccess }) {
           <button
             type="button"
             onClick={() => {
-              if (halfARef.current) {
-                downloadDlrecFile({ username, halfA: halfARef.current });
+              if (fileRef.current) {
+                downloadDlrecFile(fileRef.current);
               }
             }}
             data-testid="tl-enroll-redownload"
-            disabled={!halfARef.current}
+            disabled={!fileRef.current}
           >
             Download again
           </button>

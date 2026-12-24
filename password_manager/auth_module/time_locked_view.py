@@ -614,18 +614,19 @@ class TimeLockedReleaseView(APIView):
                     status=409,
                 )
 
-            # Nor a page whose recovery began on an earlier enrollment (a key replacement
-            # retires one): its file does not fit this share. `initiate` told it when the
-            # share is due, which differs per enrollment. Older pages do not send it.
-            started = request.data.get('started_release_after')
-            if started is not None and started != rec.release_after.isoformat():
+            # Nor a recovery file from another enrollment (a key replacement retires one):
+            # it does not fit this share. Each file and its enrollment hold the same random
+            # `file_id`; both lack it if made before it existed. Older pages do not send it.
+            if ('file_id' in request.data
+                    and request.data['file_id'] != (rec.half_metadata or {}).get('file_id')):
                 ServerHalfReleaseLog.objects.create(
                     recovery=rec, succeeded=False, refusal_reason='other_enrollment',
                     ip_address=ip, user_agent=ua,
                 )
                 return Response(
-                    {'error': 'Time-locked recovery was set up again after this recovery started. '
-                              'Reload this page and start again with your newest recovery file.'},
+                    {'error': 'This recovery file is from an earlier setup. Reload this page and '
+                              'start again with your newest recovery file; you will not have to '
+                              'wait again.'},
                     status=409,
                 )
 

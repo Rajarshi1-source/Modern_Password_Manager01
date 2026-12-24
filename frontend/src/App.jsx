@@ -1944,8 +1944,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!sessionStorage.getItem(VAULT_KEY_REPLACED_FLAG)) return;
-    sessionStorage.removeItem(VAULT_KEY_REPLACED_FLAG);
+    try {
+      if (!sessionStorage.getItem(VAULT_KEY_REPLACED_FLAG)) return;
+      sessionStorage.removeItem(VAULT_KEY_REPLACED_FLAG);
+    } catch { return; } // storage is blocked: no message, but the app must still load
     toast.success(
       <span data-testid="replace-vault-key-done">
         Your vault key was replaced and every session has ended. Sign in again

@@ -146,6 +146,8 @@ jobs:
       # guardian_recovery.spec.js does in minutes what takes days, and 3/hour
       # on the wrapped-key endpoint would stop its last unlock.
       RECOVERY_THROTTLE_RATE: 1000/hour
+      # The recovery specs together set more than 3 new passwords from one address.
+      RECOVERY_COMPLETE_RATE: 1000/hour
 
     services:
       postgres:

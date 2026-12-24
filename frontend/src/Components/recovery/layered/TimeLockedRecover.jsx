@@ -61,9 +61,6 @@ export default function TimeLockedRecover({ onSuccess }) {
   const [dlrec, setDlrec] = useState(null);
   const [phase, setPhase] = useState('await-input'); // 'waiting' | 'change-password' | 'done'
   const [releaseAfter, setReleaseAfter] = useState(null);
-  // As `initiate` returned it. A poll's answer updates `releaseAfter`, but this one
-  // tells the server which enrollment the recovery began on.
-  const [startedReleaseAfter, setStartedReleaseAfter] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [error, setError] = useState('');
@@ -132,7 +129,6 @@ export default function TimeLockedRecover({ onSuccess }) {
     try {
       const r = await recoveryFactorService.initiateTimeLock(username);
       setReleaseAfter(r?.release_after || null);
-      setStartedReleaseAfter(r?.release_after || null);
       setPhase('waiting');
     } catch (err) {
       setError(err?.message || 'Could not start recovery.');
@@ -157,7 +153,7 @@ export default function TimeLockedRecover({ onSuccess }) {
     setBusy(true);
     setError('');
     try {
-      const r = await recoveryFactorService.pollTimeLockRelease(username, startedReleaseAfter);
+      const r = await recoveryFactorService.pollTimeLockRelease(username, dlrec.fileId ?? null);
       if (!r.ready) {
         setReleaseAfter(r.releaseAfter || releaseAfter);
         setError('The delay has not elapsed yet. Please come back later.');
