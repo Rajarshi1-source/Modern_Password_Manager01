@@ -75,6 +75,10 @@ let sessionDEKId = null; // UUID string from server
 // 3 requests/hour/user (RecoveryThrottle), a budget login already spends
 // one of, so a verify-by-GET would starve the NEXT login's unlock.
 let sessionWrappedBlob = null;
+// The last envelope fetched while the vault stayed locked (`{blob, dek_id}`, also
+// ciphertext), so `openKeyToReplace` can try another password on it without
+// spending the next sign-in's share of that same budget.
+let lockedEnvelope = null;
 // Replaced DEKs, oldest first, each encrypted under the one that replaced it.
 // Independent of the master password and of every recovery factor, so neither
 // a password change nor a recovery can lose them. Opened on first need.
@@ -308,10 +312,12 @@ export async function enrollWithMasterPassword(masterPassword) {
 }
 
 export async function unlockWithMasterPassword(masterPassword) {
+  lockedEnvelope = null; // may be another account's, if this request fails
   const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
   if (!data.enrolled) {
     throw new Error('NOT_ENROLLED');
   }
+  lockedEnvelope = data;
   sessionDEK = await unwrapDEK(data.blob, masterPassword, { extractable: false });
   sessionDEKId = data.dek_id;
   sessionWrappedBlob = data.blob;
@@ -339,20 +345,31 @@ export async function changeMasterPassword(oldPassword, newPassword) {
 
 /**
  * The current DEK, extractable, and its id. An email reset changes only the sign-in
- * password, so after one the vault may still open with `previousPassword`, and
- * this session, which could not open it at sign-in, has to fetch the envelope.
+ * password, so after one the vault may still open with `previousPassword`. This
+ * session could not open it at sign-in, or was reloaded since, so it may have to
+ * fetch the envelope: once, whatever is typed.
  */
 export async function openKeyToReplace(masterPassword, previousPassword) {
   let blob = sessionWrappedBlob;
   let dekId = sessionDEKId;
   if (!sessionDEK || !blob) {
-    if (!previousPassword) throw new Error('Vault is locked.');
-    const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
-    if (!data.enrolled) throw new Error('Vault is locked.');
-    blob = data.blob;
-    dekId = data.dek_id;
+    let envelope = lockedEnvelope;
+    if (!envelope) {
+      const generation = sessionGeneration;
+      ({ data: envelope } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS));
+      if (!envelope.enrolled) throw new Error('Vault is locked.');
+      // Not kept for a session that has since taken this one's place.
+      if (generation === sessionGeneration) lockedEnvelope = envelope;
+    }
+    blob = envelope.blob;
+    dekId = envelope.dek_id;
   }
   return { key: await unwrapDEK(blob, previousPassword || masterPassword, { extractable: true }), dekId };
+}
+
+/** The slow part of checking a typed password, with no key or envelope involved. */
+export async function spendPasswordCheck(password) {
+  await deriveKEK(password, randomBytes(16));
 }
 
 /**
@@ -367,7 +384,8 @@ export async function openKeyToReplace(masterPassword, previousPassword) {
  * @param {string} masterPassword - The one the owner signs in with: the server checks
  *   it, and the new key is wrapped under it.
  * @param {string} username - Account name the login verifier is derived from.
- * @returns {Promise<{dekId: string}>}
+ * @returns {Promise<{dekId: string, current: boolean, sentWith?: string}>} `sentWith` is
+ *   the Authorization header the server accepted: the session that has now ended.
  */
 // `exposedSince`: the warning the owner is answering. The server replaces the
 // key only for that unlock, not for one that came after it.
@@ -409,6 +427,7 @@ export async function replaceVaultKey(masterPassword, username, exposedSince, pr
   };
   stillSignedIn();
   let data;
+  let sent;
   // One deadline for the whole call: `timeout` bounds one request, not the wait
   // for a token refresh after a 401. Aborting the signal also stops the retry
   // that refresh would send later, which reuses this request's config.
@@ -421,7 +440,7 @@ export async function replaceVaultKey(masterPassword, username, exposedSince, pr
     }, REPLACE_KEY_TIMEOUT_MS);
   });
   try {
-    ({ data } = await Promise.race([axios.post(REPLACE_KEY_URL, {
+    ({ data, config: sent } = await Promise.race([axios.post(REPLACE_KEY_URL, {
       dek_id: oldDekId,
       blob,
       retired_key: retiredKey,
@@ -453,7 +472,7 @@ export async function replaceVaultKey(masterPassword, username, exposedSince, pr
   // in flight: its key stays here (the server may still have ended its tokens).
   const current = generation === sessionGeneration;
   if (current) clearSessionKey();
-  return { dekId: data.dek_id, current };
+  return { dekId: data.dek_id, current, sentWith: sent?.headers?.Authorization };
 }
 
 // ─── Public API: recovery factor enroll / use ─────────────────────
@@ -665,6 +684,7 @@ export const clearSessionKey = () => {
   sessionDEK = null;
   sessionDEKId = null;
   sessionWrappedBlob = null;
+  lockedEnvelope = null;
   sessionRetiredKeys = [];
   retiredKeyCache = new Map();
   sessionGeneration += 1;
@@ -788,6 +808,7 @@ export default {
   enrollRecoveryFactor,
   buildRecoveryFactorEnvelope,
   openKeyToReplace,
+  spendPasswordCheck,
   unlockWithRecoveryFactor,
   rewrapMasterPasswordFromRecovery,
   hasSessionKey,

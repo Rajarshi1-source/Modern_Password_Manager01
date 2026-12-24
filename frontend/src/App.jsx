@@ -14,7 +14,7 @@ import LoadingIndicator from './Components/common/LoadingIndicator';
 import ErrorBoundary from './Components/common/ErrorBoundary';
 import ApiService from './services/api';
 import { clearStoredUser } from './utils/userStorage';
-import { clearStoredTokens, setSessionToken } from './utils/authStorage';
+import { clearTokensOfEndedSession, setSessionToken } from './utils/authStorage';
 import toast, { Toaster } from 'react-hot-toast';
 import oauthService from './services/oauthService';
 import SessionMonitor from './Components/security/SessionMonitor';
@@ -1927,13 +1927,13 @@ function App() {
   // item it holds. It does not call handleLogout: the server would refuse those
   // requests, and waiting for them would keep the old keys in memory. The message
   // has to survive the reload.
-  const handleVaultKeyReplaced = useCallback(() => {
+  const handleVaultKeyReplaced = useCallback((sentWith) => {
     // Only the message after the reload: a full storage must not stop the sign-out.
     try { sessionStorage.setItem(VAULT_KEY_REPLACED_FLAG, '1'); } catch { /* no message */ }
     sessionVaultCrypto.clearSessionKey();
     sessionVaultCryptoV3.clearSessionKey();
     ApiService.clearDeviceFingerprint();
-    clearStoredTokens();
+    clearTokensOfEndedSession(sentWith);
     clearStoredUser('user');
     window.location.assign('/');
   }, []);

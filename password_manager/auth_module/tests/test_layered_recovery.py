@@ -18,6 +18,7 @@ import pytest
 from datetime import timedelta
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -243,6 +244,26 @@ class TestTimeLocked:
             is_active=True,
         )
         r = APIClient().post(self.RELEASE, {'username': user.username}, format='json')
+        assert r.status_code == 200
+        assert base64.b64decode(r.json()['server_half']) == b'opaque-share-bytes'
+
+    def test_a_page_that_cannot_finish_does_not_use_up_the_share(self, user, db):
+        cache.clear()
+        rec = TimeLockedRecovery.objects.create(
+            user=user, server_half=b'opaque-share-bytes', half_metadata={},
+            release_after=timezone.now() + timedelta(days=1),
+            initiated_at=timezone.now(), is_active=True,
+        )
+        VaultWrappedDEK.objects.create(
+            user=user, blob={**VALID_BLOB, 'v': 'wdek-2'}, retired_keys=[{'v': 'rdek-1'}])
+        body = {'username': user.username}
+        # Before the delay the answer is the usual one, so it tells nobody of the replacement.
+        assert APIClient().post(self.RELEASE, body, format='json').status_code == 403
+        TimeLockedRecovery.objects.filter(pk=rec.pk).update(release_after=timezone.now())
+        assert APIClient().post(self.RELEASE, body, format='json').status_code == 409
+        rec.refresh_from_db()
+        assert rec.is_active and rec.completed_at is None
+        r = APIClient().post(self.RELEASE, {**body, 'reads_retired_keys': True}, format='json')
         assert r.status_code == 200
         assert base64.b64decode(r.json()['server_half']) == b'opaque-share-bytes'
 

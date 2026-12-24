@@ -1,6 +1,7 @@
 """A vulnerability scan must never report "none found" when it found some, or did not run."""
 
 import json
+import sys
 from io import StringIO
 from subprocess import CompletedProcess
 from unittest.mock import patch
@@ -25,6 +26,14 @@ REPORT = {
 OUTDATED = [{'name': 'bad-pkg', 'version': '1.0', 'latest_version': '2.0'}]
 
 
+def tool(cmd):
+    """The program a command runs; one with `-m` must use this interpreter."""
+    if cmd[1:2] == ['-m']:
+        assert cmd[0] == sys.executable
+        return cmd[2]
+    return cmd[0]
+
+
 def outdated_only(cmd, listed):
     """What pip prints when every package in ``listed`` is outdated."""
     return json.dumps([] if '--uptodate' in cmd else listed)
@@ -32,8 +41,8 @@ def outdated_only(cmd, listed):
 
 def fake_run(audit, safety=FileNotFoundError('safety')):
     def run(cmd, **kwargs):
-        result = {'pip-audit': audit, 'safety': safety}.get(
-            cmd[0], CompletedProcess(cmd, 0, outdated_only(cmd, OUTDATED), ''))
+        result = {'pip_audit': audit, 'safety': safety}.get(
+            tool(cmd), CompletedProcess(cmd, 0, outdated_only(cmd, OUTDATED), ''))
         if isinstance(result, Exception):
             raise result
         return result
@@ -55,7 +64,7 @@ class CheckDependenciesTests(SimpleTestCase):
         self.assertIn('No vulnerabilities found', out.getvalue())
 
     def test_no_scanner_is_an_error_not_a_clean_result(self):
-        for audit in (CompletedProcess([], 1, '', 'network down'), FileNotFoundError('pip-audit')):
+        for audit in (CompletedProcess([], 1, '', 'No module named pip_audit'), FileNotFoundError('python')):
             with self.subTest(audit=audit), fake_run(audit), self.assertRaises(CommandError):
                 call_command('check_dependencies', stdout=StringIO())
 
@@ -84,8 +93,8 @@ class CheckDependenciesTests(SimpleTestCase):
         out = StringIO()
         with fake_run(CompletedProcess([], 1, json.dumps(report), '')) as run:
             call_command('check_dependencies', '--fix', stdout=out)
-        installs = [c.args[0] for c in run.call_args_list if c.args[0][:2] == ['pip', 'install']]
-        self.assertEqual(installs, [['pip', 'install', '--upgrade', 'django==3.0.8']])
+        installs = [c.args[0] for c in run.call_args_list if 'install' in c.args[0]]
+        self.assertEqual(installs, [[sys.executable, '-m', 'pip', 'install', '--upgrade', 'django==3.0.8']])
         self.assertIn('no fix above 3.0.0 for CVE-C', out.getvalue())
 
     def test_severity_does_not_read_rce_in_resource(self):
@@ -133,7 +142,7 @@ class SaveResultsTests(TestCase):
             {'name': 'skipped-pkg', 'skip_reason': 'not on PyPI'},
         ]}
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps(left) if cmd[0] == 'pip-audit' else '[]', '')):
+                cmd, 0, json.dumps(left) if 'pip_audit' in cmd else '[]', '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
         self.assertFalse(DependencyVersion.objects.filter(name='bad-pkg').exists())
 
@@ -143,7 +152,7 @@ class SaveResultsTests(TestCase):
         listed = [{'name': 'bad-pkg', 'version': '1.1', 'latest_version': '2.0'},
                   {'name': 'safe-pkg', 'version': '1.1', 'latest_version': '2.0'}]
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps(REPORT) if cmd[0] == 'pip-audit' else outdated_only(cmd, listed), '')):
+                cmd, 0, json.dumps(REPORT) if 'pip_audit' in cmd else outdated_only(cmd, listed), '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
         bad = DependencyVersion.objects.get(name='bad-pkg')
         self.assertEqual((bad.current_version, bad.latest_version, bad.has_vulnerabilities),
@@ -163,7 +172,7 @@ class SaveResultsTests(TestCase):
         skipped = {'dependencies': [{'name': 'bad-pkg', 'skip_reason': 'not on PyPI'}]}
         listed = [{'name': 'bad-pkg', 'version': '1.1', 'latest_version': '2.0'}]
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps(skipped) if cmd[0] == 'pip-audit' else outdated_only(cmd, listed), '')):
+                cmd, 0, json.dumps(skipped) if 'pip_audit' in cmd else outdated_only(cmd, listed), '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
         saved = DependencyVersion.objects.get(name='bad-pkg')
         self.assertEqual((saved.current_version, saved.has_vulnerabilities), ('1.0', True))
@@ -172,7 +181,7 @@ class SaveResultsTests(TestCase):
         audit = {'dependencies': [{'name': 'bad-pkg', 'version': '2.0', 'vulns': []}]}
         out = StringIO()
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps(audit if cmd[0] == 'pip-audit'
+                cmd, 0, json.dumps(audit if 'pip_audit' in cmd
                                    else uptodate if '--uptodate' in cmd else []), '')):
             call_command('check_dependencies', '--save', stdout=out)
         return out.getvalue()
@@ -189,7 +198,7 @@ class SaveResultsTests(TestCase):
     def test_a_package_upgraded_between_the_two_lists_is_current(self):
         self.save(REPORT)
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 0, json.dumps(REPORT if cmd[0] == 'pip-audit' else OUTDATED), '')):
+                cmd, 0, json.dumps(REPORT if 'pip_audit' in cmd else OUTDATED), '')):
             # Both lists name bad-pkg; the --uptodate one was made later.
             out = StringIO()
             call_command('check_dependencies', '--save', stdout=out)
@@ -225,7 +234,7 @@ class SaveResultsTests(TestCase):
         report = {'dependencies': [{'name': 'PyJWT', 'version': '1.0', 'vulns': [
             {'id': 'CVE-2', 'fix_versions': [], 'aliases': [], 'description': ''}]}]}
         with patch(RUN, side_effect=lambda cmd, **kw: CompletedProcess(
-                cmd, 1 if cmd[0] == 'pip-audit' else 0, json.dumps(report) if cmd[0] == 'pip-audit'
+                cmd, 1 if 'pip_audit' in cmd else 0, json.dumps(report) if 'pip_audit' in cmd
                 else outdated_only(cmd, [{'name': 'PyJWT', 'version': '1.0', 'latest_version': '2.0'}]), '')):
             call_command('check_dependencies', '--save', stdout=StringIO())
         saved = DependencyVersion.objects.get()

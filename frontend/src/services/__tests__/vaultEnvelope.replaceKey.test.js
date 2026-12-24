@@ -1,8 +1,9 @@
 /**
  * The decoy guard on replacing the vault key: a decoy session never reaches the
- * real key, and answers a typed password as a wrong one, in about the same time.
+ * real key, and answers any password as a wrong one, after the same key derivation.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import axios from 'axios';
 import * as argon2 from 'argon2-browser';
 import sessionVaultCrypto from '../sessionVaultCrypto';
 import sessionVaultCryptoV3, { DEK_UNWRAP_FAILURE_MESSAGE } from '../sessionVaultCryptoV3';
@@ -21,26 +22,14 @@ describe('replaceVaultKey', () => {
     expect(replace).toHaveBeenCalledWith('pw', 'alice', undefined, undefined);
   });
 
-  it.each([[true], [false]])('refuses in a decoy session (typed password correct: %s)', async (correct) => {
+  it('neither fetches nor opens the real key in a decoy session, whatever is typed', async () => {
     vi.spyOn(sessionVaultCrypto, 'isDecoySession').mockReturnValue(true);
+    vi.mocked(argon2.hash).mockResolvedValue({ hash: new Uint8Array(32) });
     const replace = vi.spyOn(sessionVaultCryptoV3, 'replaceVaultKey');
-    const open = vi.spyOn(sessionVaultCryptoV3, 'openKeyToReplace')
-      .mockImplementation(async () => {
-        if (!correct) throw new Error(DEK_UNWRAP_FAILURE_MESSAGE);
-        return {};
-      });
+    const open = vi.spyOn(sessionVaultCryptoV3, 'openKeyToReplace');
+    const unwrap = vi.spyOn(window.crypto.subtle, 'unwrapKey');
     await expect(replaceVaultKey('pw', 'alice', 't', 'old')).rejects.toThrow(DEK_UNWRAP_FAILURE_MESSAGE);
-    expect(open).toHaveBeenCalledWith('pw', 'old'); // the same work as a real session's wrong password
-    expect(replace).not.toHaveBeenCalled();
-  });
-
-  it('answers the same in a decoy and a real session when no v3 key is held', async () => {
-    const answers = [];
-    for (const decoy of [true, false]) {
-      vi.spyOn(sessionVaultCrypto, 'isDecoySession').mockReturnValue(decoy);
-      answers.push(await replaceVaultKey('pw', 'alice').catch((err) => err.message));
-    }
-    expect(answers[0]).toBe(answers[1]);
-    expect(argon2.hash).not.toHaveBeenCalled(); // neither takes longer than the other
+    expect(argon2.hash).toHaveBeenCalledTimes(1); // what a wrong password costs a real session
+    for (const real of [replace, open, unwrap, axios.get, axios.post]) expect(real).not.toHaveBeenCalled();
   });
 });

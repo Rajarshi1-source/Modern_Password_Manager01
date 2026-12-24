@@ -28,6 +28,7 @@
  * accessToken".
  */
 import { clearAccessToken } from '../services/tokenStore';
+import { authHeader } from './authHeader';
 
 export const ACCESS_TOKEN_KEY = 'accessToken';
 export const LEGACY_TOKEN_KEY = 'token';
@@ -64,4 +65,17 @@ export function clearStoredTokens() {
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(LEGACY_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+}
+
+/**
+ * As `clearStoredTokens`, for a session the server has ended, unless the stored
+ * token is another one: another tab shares this storage and may have signed in
+ * meanwhile. If it was only a refresh of the ended session, the server refuses it.
+ *
+ * @param {string} [authorization]  the Authorization header that session sent
+ */
+export function clearTokensOfEndedSession(authorization) {
+  const stored = authHeader().Authorization;
+  if (authorization && stored && stored !== authorization) return;
+  clearStoredTokens();
 }

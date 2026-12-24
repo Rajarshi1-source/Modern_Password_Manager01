@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import { setSessionToken, clearStoredTokens } from './authStorage';
+import { setSessionToken, clearStoredTokens, clearTokensOfEndedSession } from './authStorage';
 import {
   setAccessToken,
   getAccessToken,
@@ -72,5 +72,25 @@ describe('authStorage', () => {
       expect(() => clearStoredTokens()).not.toThrow();
       expect(getAccessToken()).toBeNull();
     });
+  });
+});
+
+describe('clearTokensOfEndedSession', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('accessToken', 'stored');
+    localStorage.setItem('refreshToken', 'r');
+  });
+
+  it.each([['Bearer stored'], [undefined]])('clears the ended session (%s)', (sentWith) => {
+    clearTokensOfEndedSession(sentWith);
+    expect(localStorage.getItem('accessToken')).toBeNull();
+    expect(localStorage.getItem('refreshToken')).toBeNull();
+  });
+
+  it('keeps the sign-in another tab has made since', () => {
+    clearTokensOfEndedSession('Bearer ended');
+    expect(localStorage.getItem('accessToken')).toBe('stored');
+    expect(localStorage.getItem('refreshToken')).toBe('r');
   });
 });

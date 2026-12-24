@@ -137,19 +137,21 @@ export async function encryptEnvelope(data) {
 
 /**
  * Replace the vault key, from the screen that offers it. A decoy session must
- * never reach the real key, and answers as a wrong password does, so the screen
- * tells a coercer nothing about which kind of session this is. That includes
- * the time and requests: both open the key the same way first, and fail the same.
+ * never reach the real key, whatever is typed, so it does not fetch or open it: it
+ * spends one password check and answers as a wrong password does. A real session
+ * with an open vault does the same work for one, without a request. Two things
+ * still differ: a real session whose vault is not open may fetch its key once, and
+ * only a real session can succeed.
  *
  * @param {string} masterPassword
  * @param {string} username
  * @param {string} exposedSince
  * @param {string} [previousPassword] - What the vault still opens with after a reset.
- * @returns {Promise<{dekId: string, current: boolean}>}
+ * @returns {Promise<{dekId: string, current: boolean, sentWith?: string}>}
  */
 export async function replaceVaultKey(masterPassword, username, exposedSince, previousPassword) {
   if (sessionVaultCrypto.isDecoySession()) {
-    await sessionVaultCryptoV3.openKeyToReplace(masterPassword, previousPassword);
+    await sessionVaultCryptoV3.spendPasswordCheck(previousPassword || masterPassword);
     throw new Error(DEK_UNWRAP_FAILURE_MESSAGE);
   }
   return sessionVaultCryptoV3.replaceVaultKey(masterPassword, username, exposedSince, previousPassword);

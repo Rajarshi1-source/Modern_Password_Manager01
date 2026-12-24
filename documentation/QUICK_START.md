@@ -99,10 +99,14 @@ daphne -p 8001 password_manager.asgi:application
 ### Automated (Recommended)
 
 ```bash
-# Windows
+# From the repository root, in the environment from "Manual Setup" above: the script
+# stops without one.
+# Windows (cmd)
+call password_manager\venv\Scripts\activate.bat
 scripts\setup_ml_training.bat
 
 # Linux/Mac
+source password_manager/venv/bin/activate
 chmod +x scripts/setup_ml_training.sh
 ./scripts/setup_ml_training.sh
 ```

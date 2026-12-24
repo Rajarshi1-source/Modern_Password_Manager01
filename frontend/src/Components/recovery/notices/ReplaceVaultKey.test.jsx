@@ -30,11 +30,12 @@ describe('ReplaceVaultKey', () => {
   });
 
   it('replaces the key and signs this tab out', async () => {
-    replaceVaultKey.mockResolvedValue({ dekId: 'new' });
+    replaceVaultKey.mockResolvedValue({ dekId: 'new', sentWith: 'Bearer mine' });
     const onReplaced = vi.fn();
     render(<ReplaceVaultKey username="alice" exposedSince="2026-11-01T10:00:00Z" onReplaced={onReplaced} />);
     submit();
     await waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
+    expect(onReplaced).toHaveBeenCalledWith('Bearer mine');
     expect(replaceVaultKey).toHaveBeenCalledWith('pw', 'alice', '2026-11-01T10:00:00Z', undefined);
   });
 

@@ -600,6 +600,20 @@ class TimeLockedReleaseView(APIView):
                     'release_after': rec.release_after.isoformat(),
                 }, status=403)
 
+            # A page from before key replacement is refused by recover-rotate, so
+            # do not let it use up the share, which is given out once. Asked only here,
+            # where the caller would get the share, so it tells a guesser nothing sooner.
+            if (request.data.get('reads_retired_keys') is not True
+                    and VaultWrappedDEK.objects.filter(user=user).exclude(retired_keys=[]).exists()):
+                ServerHalfReleaseLog.objects.create(
+                    recovery=rec, succeeded=False, refusal_reason='outdated_page',
+                    ip_address=ip, user_agent=ua,
+                )
+                return Response(
+                    {'error': 'This page is out of date. Reload it and start the recovery again.'},
+                    status=409,
+                )
+
             ServerHalfReleaseLog.objects.create(
                 recovery=rec, succeeded=True,
                 ip_address=ip, user_agent=ua,

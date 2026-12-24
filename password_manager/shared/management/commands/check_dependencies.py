@@ -72,7 +72,9 @@ class Command(BaseCommand):
         try:
             # Try pip-audit first (recommended)
             result = subprocess.run(
-                ['pip-audit', '--format', 'json'],
+                # This interpreter's packages: a `pip-audit` on PATH may belong to
+                # another one, and what it does not list is deleted below.
+                [sys.executable, '-m', 'pip_audit', '--format', 'json'],
                 capture_output=True,
                 text=True,
                 timeout=600
@@ -185,7 +187,7 @@ class Command(BaseCommand):
         
         try:
             result = subprocess.run(
-                ['pip', 'list', '--outdated', '--format', 'json'],
+                [sys.executable, '-m', 'pip', 'list', '--outdated', '--format', 'json'],
                 capture_output=True,
                 text=True,
                 timeout=60
@@ -206,7 +208,7 @@ class Command(BaseCommand):
                     })
                 
                 uptodate = subprocess.run(
-                    ['pip', 'list', '--uptodate', '--format', 'json'],
+                    [sys.executable, '-m', 'pip', 'list', '--uptodate', '--format', 'json'],
                     capture_output=True,
                     text=True,
                     timeout=60
@@ -367,7 +369,7 @@ class Command(BaseCommand):
                 
                 try:
                     result = subprocess.run(
-                        ['pip', 'install', '--upgrade', f"{package}=={fixed_version}"],
+                        [sys.executable, '-m', 'pip', 'install', '--upgrade', f"{package}=={fixed_version}"],
                         capture_output=True,
                         text=True,
                         timeout=120
