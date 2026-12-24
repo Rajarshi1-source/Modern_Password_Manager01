@@ -75,6 +75,8 @@ Backend:
 
 Deploy the frontend first, or both together: the backend refuses an older frontend the key of a
 vault whose key was replaced, so its users could not open that vault until the frontend is out.
+A page that is already open is refused the same way until it is reloaded. That is on purpose: an
+older page shows an item it cannot read as empty, and saving it would lose the item.
 
 ### Frontend Deployment
 ```bash
@@ -286,8 +288,7 @@ on:
 
 permissions:
   contents: read
-  actions: read  # to watch the frontend run
-  checks: read
+  actions: read  # to find the frontend deploy
 
 jobs:
   deploy:
@@ -295,24 +296,25 @@ jobs:
     steps:
       - uses: actions/checkout@v3
         with:
-          fetch-depth: 0  # to compare with the previous push
+          fetch-depth: 0  # to compare with the deployed frontend
 
-      # A new backend refuses requests an older frontend makes. If this push changes
-      # the frontend too, wait for its deploy (below), and stop if that fails.
+      # A new backend refuses requests an older frontend makes. Continue once the last
+      # frontend deploy that succeeded (below) has this commit's frontend; stop if none
+      # does, also when an earlier push changed it and its deploy failed.
       - name: Wait for the frontend deploy
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
         run: |
-          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- frontend/; then exit 0; fi
-          for _ in $(seq 30); do
-            run=$(gh run list --workflow frontend.yml --commit "$GITHUB_SHA" --event push \
-              --limit 1 --json databaseId --jq '.[].databaseId')
-            [ -n "$run" ] && break
-            sleep 10
+          for _ in $(seq 60); do
+            live=$(gh run list --workflow frontend.yml --branch main --event push \
+              --status success --limit 1 --json headSha --jq '.[].headSha')
+            git fetch -q origin main  # a newer push may be the one deployed
+            if [ -n "$live" ] && { git merge-base --is-ancestor "$GITHUB_SHA" "$live" ||
+                git diff --quiet "$live" "$GITHUB_SHA" -- frontend/; }; then exit 0; fi
+            sleep 15
           done
-          if [ -z "$run" ]; then echo "No frontend deploy found for $GITHUB_SHA"; exit 1; fi
-          gh run watch "$run" --exit-status
+          echo "The frontend of $GITHUB_SHA is not deployed. Deploy it, then run this again."
+          exit 1
 
       - name: Deploy to server
         uses: appleboy/ssh-action@master
@@ -374,6 +376,7 @@ jobs:
           vercel-token: ${{ secrets.VERCEL_TOKEN }}
           vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
           vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          vercel-args: '--prod'  # without it this is only a preview deployment
           working-directory: frontend
 ```
 

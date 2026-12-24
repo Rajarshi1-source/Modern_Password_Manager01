@@ -230,8 +230,23 @@ describe('replaceVaultKey', () => {
     expect(v3.hasSessionKey()).toBe(true);
   });
 
-  it('refuses on a locked vault', async () => {
+  it('replaces the key after a reload with the password alone', async () => {
+    v3.clearSessionKey(); // a reload keeps no key
+    vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: true, ...server } });
+    await replace(SECOND_ID);
+    await signIn();
+    expect(v3.getSessionDEKId()).toBe(SECOND_ID);
+  });
+
+  it('says which session the server ended', async () => {
+    vi.mocked(axios.post).mockResolvedValueOnce(
+      { data: { dek_id: SECOND_ID }, config: { headers: { Authorization: 'Bearer mine' } } });
+    await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).resolves.toMatchObject({ sentWith: 'Bearer mine' });
+  });
+
+  it('refuses for an account with no vault key', async () => {
     v3.clearSessionKey();
+    vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: false } });
     await expect(v3.replaceVaultKey(PASSWORD, USERNAME)).rejects.toThrow('Vault is locked.');
   });
 
@@ -239,13 +254,16 @@ describe('replaceVaultKey', () => {
     const sealed = await v3.encryptItem({ secret: 'old row' });
     // Signed in with the new password, which does not open the vault.
     v3.clearSessionKey();
-    const answer = { data: { enrolled: true, ...server } };
-    vi.mocked(axios.get).mockResolvedValueOnce(answer).mockResolvedValueOnce(answer);
+    vi.mocked(axios.get).mockClear();
+    vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: true, ...server } });
+    await expect(v3.unlockWithMasterPassword('after-reset')).rejects.toThrow('Incorrect password');
     await expect(v3.replaceVaultKey('after-reset', USERNAME, 't', 'wrong')).rejects.toThrow('Incorrect password');
     expect(axios.post).not.toHaveBeenCalled();
 
     vi.mocked(axios.post).mockResolvedValueOnce({ data: { dek_id: SECOND_ID } });
     await v3.replaceVaultKey('after-reset', USERNAME, 't', PASSWORD);
+    // The server gives the key out three times an hour: a typo must not use up a sign-in.
+    expect(axios.get).toHaveBeenCalledTimes(1);
     const sent = vi.mocked(axios.post).mock.calls.at(-1)[1];
     expect(sent.dek_id).toBe(FIRST_ID);
     expect(sent.login_verifier).toBe(await deriveLoginVerifier('after-reset', USERNAME));

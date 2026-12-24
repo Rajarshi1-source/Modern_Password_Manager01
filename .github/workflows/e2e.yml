@@ -285,7 +285,7 @@ jobs:
         # empty/useless playwright-report artifact. This flag records a
         # trace directly on failure regardless of retry count, without
         # re-enabling retries.
-        run: npm run test:e2e:ci -- --trace=retain-on-failure --grep-invert "recovers with guardians|replaces the vault key"
+        run: npm run test:e2e:ci -- --trace=retain-on-failure --grep-invert "recovers with guardians|the owner replaces the"
         continue-on-error: true
 
       - name: Note when Playwright never ran

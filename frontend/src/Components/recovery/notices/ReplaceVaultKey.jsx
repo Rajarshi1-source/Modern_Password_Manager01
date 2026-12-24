@@ -23,9 +23,9 @@ export default function ReplaceVaultKey({
     onBusyChange?.(true);
     setError('');
     try {
-      const { current } = await replaceVaultKey(password, username, exposedSince, previous || undefined);
+      const { current, sentWith } = await replaceVaultKey(password, username, exposedSince, previous || undefined);
       // Not when the tab has signed in again meanwhile: signing out is for the session that asked.
-      if (current !== false) await onReplaced?.();
+      if (current !== false) await onReplaced?.(sentWith);
     } catch (err) {
       // Support unlocked the account again: the next try has to answer that warning.
       if (err?.response?.status === 409 && err.response.data?.vault_exposed_since) {

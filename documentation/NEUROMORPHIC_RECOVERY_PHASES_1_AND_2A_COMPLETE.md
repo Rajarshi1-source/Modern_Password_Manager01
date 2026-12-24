@@ -397,7 +397,7 @@ This represents:
 
 **Quick Start**:
 ```bash
-# Use the automated script
+# Use the automated script, in the application's virtual environment (it stops without one)
 ./setup_behavioral_recovery.sh  # Linux/Mac
 setup_behavioral_recovery.bat    # Windows
 

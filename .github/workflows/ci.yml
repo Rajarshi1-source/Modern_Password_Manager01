@@ -623,18 +623,19 @@ jobs:
 
       - name: Deploy to Kubernetes (Staging)
         run: |
-          # Update image tags
-          kubectl set image deployment/backend \
-            backend=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
-            -n password-manager-staging
-
+          # Frontend first, and wait for it: a new backend refuses some requests of
+          # an older frontend.
           kubectl set image deployment/frontend \
             frontend=${{ needs.setup.outputs.frontend_image }}:${{ github.sha }} \
             -n password-manager-staging
 
-          # Wait for rollout
-          kubectl rollout status deployment/backend -n password-manager-staging --timeout=300s
           kubectl rollout status deployment/frontend -n password-manager-staging --timeout=300s
+
+          kubectl set image deployment/backend \
+            backend=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
+            -n password-manager-staging
+
+          kubectl rollout status deployment/backend -n password-manager-staging --timeout=300s
 
       # Same opt-in Tor handling as deploy-production. k8s/tor.yaml is applied
       # by the operator and is not part of the staging manifests, so these
@@ -822,6 +823,15 @@ jobs:
 
           kubectl rollout status deployment/celery-worker -n password-manager --timeout=600s
 
+          # The frontend next, before any backend (backend-onion below included): a new
+          # backend refuses some requests of an older frontend, such as opening a vault
+          # whose key was replaced. Pages already open get that refusal until reloaded.
+          kubectl set image deployment/frontend \
+            frontend=${{ needs.setup.outputs.frontend_image }}:${{ github.sha }} \
+            -n password-manager
+
+          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
+
           # Update image tags with blue-green deployment
           kubectl set image deployment/backend \
             backend=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
@@ -835,13 +845,8 @@ jobs:
             celery-beat=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
             -n password-manager
 
-          kubectl set image deployment/frontend \
-            frontend=${{ needs.setup.outputs.frontend_image }}:${{ github.sha }} \
-            -n password-manager
-
           # Wait for rollout
           kubectl rollout status deployment/backend -n password-manager --timeout=600s
-          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
 
       # Dark Protocol's Tor workloads are OPT-IN: k8s/tor.yaml is applied by the
       # operator and is not part of k8s/production/, so these Deployments may
@@ -991,10 +996,11 @@ jobs:
           kubectl rollout undo deployment/backend -n password-manager
           kubectl rollout undo deployment/websocket -n password-manager
           kubectl rollout undo deployment/celery-beat -n password-manager
-          kubectl rollout undo deployment/frontend -n password-manager
 
-          # Wait for rollback
+          # The frontend after the backend, the reverse of the deploy: an older
+          # frontend is refused by a newer backend.
           kubectl rollout status deployment/backend -n password-manager --timeout=300s
+          kubectl rollout undo deployment/frontend -n password-manager
           kubectl rollout status deployment/frontend -n password-manager --timeout=300s
 
       # The deploy job rolls backend-onion and tor FORWARD on every release, so
