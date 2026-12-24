@@ -388,6 +388,14 @@ jobs:
           VITE_API_BASE_URL: ${{ secrets.API_URL }}
           VITE_WS_URL: ${{ secrets.WS_URL }}
       
+      # Re-running an old run would publish its old frontend. To go back on purpose,
+      # use `vercel rollback` (see Quick Rollback).
+      - name: Stop if main has a newer frontend
+        run: |
+          git fetch -q --depth=1 origin main
+          git diff --quiet HEAD FETCH_HEAD -- frontend/ || {
+            echo "main has a newer frontend than $GITHUB_SHA. Deploy that one."; exit 1; }
+
       - name: Deploy to Vercel
         uses: amondnet/vercel-action@v20
         with:
