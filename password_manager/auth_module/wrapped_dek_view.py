@@ -355,7 +355,9 @@ class VaultStaleItemsView(APIView):
             # the browser's own envelopes never hold, may be JSON escaping it.
             .filter(Q(encrypted_data__contains=ITEM_VERSION) | Q(encrypted_data__contains='\\'),
                     user=request.user)
-            .exclude(encrypted_data__contains=f'"dek_id":"{row.dek_id}"')
+            # Spares parsing the rows encryptItem wrote under the current key: it puts
+            # the id last, and at the very end no nested or quoted copy can match.
+            .exclude(encrypted_data__endswith=f'"dek_id":"{row.dek_id}"}}')
             .order_by('id')
         )
         after = request.query_params.get('after')
