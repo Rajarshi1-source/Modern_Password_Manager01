@@ -145,6 +145,17 @@ describe('replaceVaultKey', () => {
     expect(v3.hasRetiredKeys()).toBe(false);
   });
 
+  it('replaces the signed-in account\'s key after another account was recovered in the tab', async () => {
+    const own = { ...server };
+    // Another account's factor, whose key has its own id.
+    vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: true, ...own } });
+    const { blob } = await v3.buildRecoveryFactorEnvelope({ secret: 'KEY', masterPassword: PASSWORD });
+    await v3.unlockWithRecoveryFactor(blob, 'KEY', THIRD_ID);
+    vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: true, ...own } });
+    const sent = await replace(SECOND_ID);
+    expect(sent.dek_id).toBe(FIRST_ID);
+  });
+
   it('leaves the session locked, since the server ended it', async () => {
     await replace(SECOND_ID);
     expect(v3.hasSessionKey()).toBe(false);

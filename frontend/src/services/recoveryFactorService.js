@@ -239,14 +239,19 @@ export async function initiateTimeLock(username) {
  * waiting" and keep the user polling forever.
  *
  * Other status codes (5xx, network errors) bubble unchanged.
+ *
+ * @param {string} username
+ * @param {string} [startedReleaseAfter] - The `release_after` that `initiateTimeLock`
+ *   returned: the server keeps the share if it belongs to a later enrollment.
  */
-export async function pollTimeLockRelease(username) {
+export async function pollTimeLockRelease(username, startedReleaseAfter) {
   try {
     const { data } = await axios.post(`${BASE}/time-locked/release/`, {
       username,
       // The share is given out once: the server keeps it if the key was replaced
       // and the page could not finish the recovery (see sessionVaultCryptoV3).
       reads_retired_keys: true,
+      started_release_after: startedReleaseAfter,
     });
     return { ready: true, ...data };
   } catch (err) {

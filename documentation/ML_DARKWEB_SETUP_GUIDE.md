@@ -6,7 +6,7 @@ This guide will help you set up the ML-powered dark web monitoring feature in yo
 
 ## 📋 Prerequisites
 
-- Python 3.12+
+- Python 3.12 (for a later version, change `python3.12` in the setup command)
 - PostgreSQL 12+ (with pgvector extension recommended)
 - Redis 6.0+
 - Tor Browser (for dark web scraping)
@@ -21,7 +21,7 @@ This guide will help you set up the ML-powered dark web monitoring feature in yo
 ```bash
 cd password_manager
 
-# Create the application's virtual environment (skip if it exists), activate it and
+# Create the application's Python 3.12 environment (skip if it exists), activate it and
 # install into it; stops at the first step that fails.
 # Windows (cmd): the same lines, with `py -3.12` for `python3.12`,
 # `call venv\Scripts\activate.bat` for the `source` line and ^ for each trailing \

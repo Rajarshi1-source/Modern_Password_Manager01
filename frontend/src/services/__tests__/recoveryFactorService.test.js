@@ -98,9 +98,9 @@ describe('recoveryFactorService — time-locked endpoints', () => {
 
   it('pollTimeLockRelease says this page can finish the recovery of a replaced key', async () => {
     axios.post.mockResolvedValueOnce({ data: {} });
-    await pollTimeLockRelease('alice');
+    await pollTimeLockRelease('alice', '2026-05-10T00:00:00Z');
     expect(axios.post).toHaveBeenLastCalledWith('/api/auth/vault/time-locked/release/', {
-      username: 'alice', reads_retired_keys: true,
+      username: 'alice', reads_retired_keys: true, started_release_after: '2026-05-10T00:00:00Z',
     });
   });
 
