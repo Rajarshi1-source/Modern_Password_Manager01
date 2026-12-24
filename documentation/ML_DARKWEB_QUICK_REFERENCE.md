@@ -22,7 +22,8 @@ python ml_dark_web/training/train_breach_classifier.py
 
 ### Start Services
 ```bash
-# Each terminal needs the environment. Terminal 1: Django
+# Open each terminal in the repository root; each needs the environment.
+# Terminal 1: Django
 cd password_manager
 source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 python manage.py runserver

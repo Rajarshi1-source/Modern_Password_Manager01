@@ -74,7 +74,7 @@ Scans are required:
 
 ### 8️⃣ `filelock` – lock-file handling — RESOLVED 2026-12-20
 - **Advisories:** the 13 of 2026-10 (CVE-2026-1129xx, fixed in 4.2.1) and 27 published since (CVE-2026-1443xx / -1444xx, fixed in 4.3.0 or earlier).
-- **Resolution:** `safety` requires `filelock<4.0`, so it left the runtime requirements; CI runs it in its own environment through `pipx`. Every `filelock` floor and pin is past 4.3.0, and the suppressions were removed from `password_manager/pip-audit-ignores.txt` instead of renewed.
+- **Resolution:** `safety` requires `filelock<4.0`, so it left the runtime requirements; `ci.yml`, `backend-ci.yml` and `security-multi-scanner.yml` install it in its own environment through `pipx`; `security.yml` still installs it with `pip`, in a job that ships nothing. Every `filelock` floor and pin is past 4.3.0, and the suppressions were removed from `password_manager/pip-audit-ignores.txt` instead of renewed.
 
 ---
 

@@ -510,7 +510,9 @@ export async function enrollRecoveryFactor({ factorType, secret, meta = {}, mast
   const authHash = await computeAuthHash(secret);
   await axios.post(RECOVERY_FACTORS_URL, {
     factor_type: factorType,
-    dek_id: sessionDEKId,
+    // The id that came with the key wrapped here: the session's may have changed since,
+    // and a factor must not name another key than the one it holds.
+    dek_id: data.dek_id,
     blob,
     meta,
     auth_hash: authHash,
@@ -520,7 +522,7 @@ export async function enrollRecoveryFactor({ factorType, secret, meta = {}, mast
 /**
  * Build (but do NOT POST) a recovery-factor envelope wrapping the
  * current DEK under a KEK derived from `secret`. Returns the envelope
- * plus the current `dekId` so the caller can include both in a
+ * plus the `dekId` of the key it holds so the caller can include both in a
  * higher-level bundle write (e.g. the atomic time-locked
  * enroll-bundle endpoint, which writes the wdek row and the Shamir
  * server half in one transaction).
@@ -541,7 +543,7 @@ export async function buildRecoveryFactorEnvelope({ secret, masterPassword }) {
   const kek = await deriveKEK(secret, saltBytes);
   const blob = await wrapDEK(dekX, kek, DEFAULT_KDF, saltBytes);
   const authHash = await computeAuthHash(secret);
-  return { blob, dekId: sessionDEKId, authHash };
+  return { blob, dekId: data.dek_id, authHash };
 }
 
 /**

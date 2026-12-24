@@ -59,6 +59,7 @@ BEHAVIORAL_RECOVERY_DAYS=5
 ### Step 4: Start Services
 
 ```bash
+# Open each terminal in the repository root.
 # Terminal 1 - Backend
 cd password_manager
 source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat

@@ -13,6 +13,7 @@ Date: October 2025
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
+from importlib import metadata
 import subprocess
 import sys
 import json
@@ -365,6 +366,10 @@ class Command(BaseCommand):
         self.stdout.write(self.style.WARNING('\n⚠ AUTO-FIX MODE - Updating vulnerable packages...'))
         
         for package, fixed_version in self._fix_targets(vulnerabilities).items():
+                # Read again: another update since the scan may have gone further.
+                if self._installed_at_least(package, fixed_version):
+                    self.stdout.write(f"{package} is already at {fixed_version} or newer")
+                    continue
                 self.stdout.write(f"Updating {package} to {fixed_version}...")
                 
                 try:
@@ -385,6 +390,13 @@ class Command(BaseCommand):
         
         self.stdout.write(self.style.WARNING('\n⚠ Please test your application after updates!'))
     
+    @staticmethod
+    def _installed_at_least(package, version):
+        try:
+            return pkg_version.Version(metadata.version(package)) >= pkg_version.Version(version)
+        except (metadata.PackageNotFoundError, pkg_version.InvalidVersion):
+            return False
+
     def _fix_targets(self, vulnerabilities):
         """One version per package to install: the highest fix any finding
         lists above the installed version. Never one below it: a fix list can
