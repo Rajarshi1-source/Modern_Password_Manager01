@@ -80,6 +80,25 @@ describe('a recovery factor built while the key is replaced elsewhere', () => {
   );
 });
 
+describe('a master-password change while the key is replaced elsewhere', () => {
+  it('names the key it wrapped, and leaves the new session alone', async () => {
+    vi.clearAllMocks();
+    v3.clearSessionKey();
+    await enroll();
+    let answer;
+    vi.mocked(axios.get).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const pending = v3.changeMasterPassword(PASSWORD, 'another-password');
+    const old = { ...server };
+    vi.mocked(axios.get).mockResolvedValueOnce(
+      { data: { enrolled: true, blob: old.blob, dek_id: SECOND_ID, retired_keys: [] } });
+    await v3.unlockWithMasterPassword(PASSWORD);
+    answer({ data: { enrolled: true, ...old } });
+    await pending;
+    expect(vi.mocked(axios.put).mock.calls.at(-1)[1].dek_id).toBe(FIRST_ID);
+    await expect(v3.verifyMasterPassword(PASSWORD)).resolves.toBe(true);
+  });
+});
+
 describe('replaceVaultKey', () => {
   beforeEach(async () => {
     vi.clearAllMocks();

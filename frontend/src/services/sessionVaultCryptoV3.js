@@ -360,13 +360,14 @@ export async function changeMasterPassword(oldPassword, newPassword) {
   const saltBytes = randomBytes(16);
   const kek = await deriveKEK(newPassword, saltBytes);
   const blob = await wrapDEK(dekX, kek, DEFAULT_KDF, saltBytes);
-  await axios.put(WRAPPED_DEK_URL, { blob, dek_id: sessionDEKId });
+  // The id that came with the key wrapped here: the session's may have changed since.
+  await axios.put(WRAPPED_DEK_URL, { blob, dek_id: data.dek_id });
   // Refresh AFTER the PUT succeeds, so a failed rotation leaves the cache
   // describing the password that is still in force. Skipping this would
   // make `verifyMasterPassword` keep accepting the OLD password and reject
   // the new one -- a worse bug than the unverified derivation it exists to
-  // close.
-  sessionWrappedBlob = blob;
+  // close. Only while the session still holds the key this envelope wraps.
+  if (sessionDEKId === data.dek_id) sessionWrappedBlob = blob;
 }
 
 /**

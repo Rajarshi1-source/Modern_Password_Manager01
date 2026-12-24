@@ -461,13 +461,13 @@ docker-compose -f docker-compose.prod.yml up -d --scale celery_worker=4
 # From the repository root, in the application's virtual environment (the script stops
 # without one).
 # Linux/macOS (on the production server: source venv/bin/activate)
-source password_manager/venv/bin/activate
-chmod +x scripts/setup_ml_training.sh
-./scripts/setup_ml_training.sh
+source password_manager/venv/bin/activate && \
+chmod +x scripts/setup_ml_training.sh && \
+./scripts/setup_ml_training.sh && \
+cd password_manager
 
 # Windows (cmd)
-call password_manager\venv\Scripts\activate.bat
-scripts\setup_ml_training.bat
+call password_manager\venv\Scripts\activate.bat && scripts\setup_ml_training.bat
 ```
 
 ### Manual Training

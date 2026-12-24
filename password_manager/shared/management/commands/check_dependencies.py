@@ -45,6 +45,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS('🔍 Checking Python dependencies...'))
         
         # Run checks
+        self.started = timezone.now()
         vulnerabilities = self.check_vulnerabilities()
         outdated = self.check_outdated_packages()
         
@@ -292,10 +293,16 @@ class Command(BaseCommand):
         found = {}
         for vuln in vulnerabilities:
             found.setdefault(vuln['package'], []).append(vuln)
-        now = timezone.now()
+        # When the scan began: what it saw may have changed since.
+        now = self.started
         python = DependencyVersion.objects.filter(ecosystem='python')
 
         with transaction.atomic():
+            # Two scans can overlap, and the older one must not undo the newer one's findings.
+            if any(row.last_checked > now for row in python.select_for_update()):
+                self.stdout.write(self.style.WARNING(
+                    '⚠ Not saved: a scan that began later has saved its results'))
+                return
             # A package the scan assessed is at the version it saw, and clean
             # if it no longer reports it.
             if self.audited is not None:

@@ -6,7 +6,7 @@ This guide will help you set up the ML-powered dark web monitoring feature in yo
 
 ## 📋 Prerequisites
 
-- Python 3.8+
+- Python 3.12+
 - PostgreSQL 12+ (with pgvector extension recommended)
 - Redis 6.0+
 - Tor Browser (for dark web scraping)
@@ -23,10 +23,10 @@ cd password_manager
 
 # Create the application's virtual environment (skip if it exists), activate it and
 # install into it; stops at the first step that fails.
-# Windows (cmd): the same lines, with `call venv\Scripts\activate.bat` for the `source` line
-# and ^ for each trailing \
+# Windows (cmd): the same lines, with `py -3.12` for `python3.12`,
+# `call venv\Scripts\activate.bat` for the `source` line and ^ for each trailing \
 # An older environment may hold Safety, which needs filelock<4.
-python -m venv venv && \
+python3.12 -m venv venv && \
 source venv/bin/activate && \
 pip --require-virtualenv uninstall -y safety && \
 pip install -r requirements.txt -r ml_dark_web/requirements_ml_darkweb.txt && \

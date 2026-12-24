@@ -293,12 +293,26 @@ test('the owner replaces the key after choosing another password in the email re
   // The new password signs in but does not open the vault: the form needs both.
   const session = await signIn(browser, email, newPassword);
   await session.getByTestId('vault-exposure-banner').getByRole('link').click({ timeout: 30000 });
+  const done = session.getByTestId('replace-vault-key-done');
+  const stopped = session.getByRole('alert').filter({ hasText: 'storage blocked' });
+  let signOutStopped = false; // a retry would hide it
   await expect(async () => {
     await session.getByLabel('Master password', { exact: true }).fill(newPassword);
     await session.getByLabel(/^Previous master password/).fill(password);
+    // A storage failure must not stop the sign-out and its reload.
+    await session.evaluate(() => {
+      const remove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function removeItem(key) {
+        if (key === 'device_fingerprint') throw new DOMException('storage blocked', 'SecurityError');
+        remove.call(this, key);
+      };
+    });
     await session.getByRole('button', { name: 'Replace vault key' }).click();
-    await expect(session.getByTestId('replace-vault-key-done')).toBeVisible({ timeout: 20000 });
+    await expect(done.or(stopped).first()).toBeVisible({ timeout: 20000 });
+    signOutStopped ||= await stopped.isVisible();
+    await expect(done).toBeVisible();
   }).toPass({ timeout: 90000 });
+  expect(signOutStopped).toBe(false);
   const replaced = serverState(email);
   expect(replaced.retired).toEqual([before.dek_id]);
 

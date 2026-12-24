@@ -476,11 +476,10 @@ python train_all_models.py --models breach_classifier --samples 5000 --epochs 5
 2. **Train ML Models** (optional):
    ```bash
    # Windows (cmd)
-   call password_manager\venv\Scripts\activate.bat
-   scripts\setup_ml_training.bat
+   call password_manager\venv\Scripts\activate.bat && scripts\setup_ml_training.bat
    
    # Linux/Mac
-   source password_manager/venv/bin/activate
+   source password_manager/venv/bin/activate && \
    ./scripts/setup_ml_training.sh
    ```
 

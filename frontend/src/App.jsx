@@ -1932,9 +1932,14 @@ function App() {
     try { sessionStorage.setItem(VAULT_KEY_REPLACED_FLAG, '1'); } catch { /* no message */ }
     sessionVaultCrypto.clearSessionKey();
     sessionVaultCryptoV3.clearSessionKey();
-    ApiService.clearDeviceFingerprint();
-    clearTokensOfEndedSession(sentWith);
-    clearStoredUser('user');
+    // The reload drops what is on screen, so no storage failure may stop it.
+    [
+      () => ApiService.clearDeviceFingerprint(),
+      () => clearTokensOfEndedSession(sentWith),
+      () => clearStoredUser('user'),
+    ].forEach((clear) => {
+      try { clear(); } catch (err) { console.warn('Sign-out could not clear storage:', err); }
+    });
     window.location.assign('/');
   }, []);
 
