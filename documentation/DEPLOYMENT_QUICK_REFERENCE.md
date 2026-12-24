@@ -605,7 +605,7 @@ location /api/ {
 ### Quick Rollback
 
 Once anyone has replaced a vault key, do not roll back to a release without that feature
-(migration `auth_module/0027`). Fix forward instead:
+(migration `auth_module/0028`, the later of its two). Fix forward instead:
 
 - **Backend:** it does not return the retired keys, and browsers refuse the key it sends for a
   vault whose key was replaced, so those vaults cannot be opened until you roll forward again.
