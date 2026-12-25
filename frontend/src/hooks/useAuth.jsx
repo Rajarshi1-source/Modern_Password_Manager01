@@ -359,6 +359,7 @@ axios.interceptors.response.use(
         // /login redirect is unchanged — the user sees the login
         // page either way; if (a) they can refresh and continue,
         // if (b) they re-authenticate. Codex P2 on PR #246 follow-up.
+        onTokenRefreshed(null); // the requests that waited fail too
         if (USE_COOKIE_AUTH) {
           clearAccessToken();
         } else {

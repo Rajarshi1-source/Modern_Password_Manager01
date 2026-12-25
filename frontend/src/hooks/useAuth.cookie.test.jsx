@@ -29,10 +29,13 @@ const settled = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 function fakeLocks() {
   let last = Promise.resolve();
   return {
-    request: (_name, run) => {
-      const mine = last.then(run);
+    request: (_name, { signal }, run) => {
+      const mine = last.then(() => (signal?.aborted ? null : run()));
       last = mine.catch(() => {});
-      return mine;
+      const stopped = new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason));
+      });
+      return Promise.race([mine, stopped]);
     },
   };
 }
@@ -72,10 +75,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const requestsDuringRefresh = async () => {
-  const first = axios.post('/api/a/').catch((err) => err.response.status);
+const requestsDuringRefresh = async (failed = (err) => err.response.status) => {
+  const first = axios.post('/api/a/').catch(failed);
   await waitFor(REFRESH);
-  const waiting = axios.get('/api/b/').catch((err) => err.response.status);
+  const waiting = axios.get('/api/b/').catch(failed);
   await settled();
   return [first, waiting];
 };
@@ -96,6 +99,27 @@ describe('a cookie refresh', () => {
     await signedOut;
     expect(store.getAccessToken()).toBeNull();
     expect(window.location.href).toBe('/vault');
+  });
+
+  it.each([
+    ['the session ends', () => store.clearAccessToken(), true],
+    ['30 seconds pass', () => vi.advanceTimersByTime(30000), false],
+  ])('stops waiting for another tab when %s', async (_name, stop, sessionChanged) => {
+    let release;
+    navigator.locks.request('auth-refresh-cookie', {}, () => new Promise((r) => { release = r; }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const refreshed = cookie.refreshAccessTokenViaCookie().catch((err) => err);
+      stop();
+      const err = await refreshed;
+      expect(err).toBeTruthy();
+      expect(err instanceof cookie.SessionChangedError).toBe(sessionChanged);
+    } finally {
+      vi.useRealTimers();
+    }
+    release();
+    await settled();
+    expect(sent).toEqual([]);
   });
 
   it('leaves the session signed in to since alone', async () => {
@@ -144,9 +168,10 @@ describe('a cookie refresh', () => {
   });
 
   it('signs the tab out if another tab signed in to another account', async () => {
-    const request = axios.post('/api/a/').catch((err) => err.message);
+    const [request, waiting] = await requestsDuringRefresh((err) => err.message);
     (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'other') });
     expect(await request).toBe('Cookie session could not be refreshed');
+    expect(await waiting).toBe('refused');
     expect(store.getAccessToken()).toBeNull();
     expect(window.location.href).toBe('/');
     expect(sent.map((r) => r.url)).toEqual([REFRESH]); // the other session is not signed out
@@ -156,7 +181,7 @@ describe('a cookie refresh', () => {
     ['refused', 401, {}],
     ['for another account', 200, { access: jwt(2, 'other') }],
   ])('%s does not take over a sign-in another tab stored', async (_name, status, data) => {
-    localStorage.setItem('accessToken', jwt(3, 'oauth'));
+    localStorage.setItem('accessToken', 'oauth-access');
     localStorage.setItem('refreshToken', 'oauth-refresh');
     const request = axios.post('/api/a/').catch((err) => err.message);
     (await waitFor(REFRESH)).answer(status, data);

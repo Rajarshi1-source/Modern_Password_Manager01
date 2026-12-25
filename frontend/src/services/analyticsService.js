@@ -175,11 +175,11 @@ class AnalyticsService {
   }
   
   /**
-   * End the signed-in user's session. Sends nothing itself: a sign-out must
-   * not wait for the network. Does nothing if it has ended already.
+   * Forget the signed-in user. Records no event, unlike clearUserContext: the
+   * app also calls this when nobody signed out, and tracks sign-outs itself.
    */
   endSession() {
-    if (this.userContext.userId || this.userContext.email) this.clearUserContext();
+    this.userContext = { userId: null, email: null, cohort: null, properties: {} };
     return Promise.resolve();
   }
   
