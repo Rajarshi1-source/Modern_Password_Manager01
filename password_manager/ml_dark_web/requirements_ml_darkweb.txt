@@ -12,10 +12,10 @@ torchvision>=0.20.1
 # across the 5.x line). No ceiling: do not reintroduce a <6.0 cap.
 transformers>=5.25.0  # CVE-2026-145808 / GHSA-p9cj-vqc4-6qf6, see requirements.txt
 tokenizers>=0.22.0,<0.24.0
-sentencepiece>=0.2.1
+sentencepiece>=0.2.3
 
 # NLP and Text Processing
-spacy>=3.8.11
+spacy>=3.8.21
 # Run: python -m spacy download en_core_web_sm
 
 # Data Processing
@@ -25,15 +25,15 @@ scikit-learn>=1.4.2
 
 # Web Scraping
 scrapy>=2.15.0,<3.0
-beautifulsoup4>=4.13.3
-lxml>=6.1.0
-selenium>=4.11.0,<5.0  # For JavaScript-heavy sites
+beautifulsoup4>=4.15.0
+lxml>=6.2.1
+selenium>=4.55.0,<5.0  # For JavaScript-heavy sites
 PySocks>=1.7.1  # For SOCKS proxy (Tor)
 
 # Celery for Async Processing
-celery>=5.3.0
+celery>=5.7.0
 redis>=7.0.1
-flower>=2.0.0  # For monitoring Celery tasks
+flower>=2.2.0  # For monitoring Celery tasks
 
 # Django Channels for WebSockets
 channels>=4.0.0
@@ -41,26 +41,26 @@ channels-redis>=4.3.0,<5.0
 daphne>=4.0.0
 
 # Database — psycopg3
-psycopg[binary]>=3.2.0  # PostgreSQL adapter (async-capable)
+psycopg[binary]>=3.3.10  # PostgreSQL adapter (async-capable)
 # pgvector - install separately: pip install pgvector
 
 # API and HTTP
-requests>=2.32.4
-urllib3>=2.6.0
+requests>=2.34.2
+urllib3>=2.8.1
 
 # Data Validation
-pydantic>=2.10.6
+pydantic>=2.14.4
 
 # Progress Bars
-tqdm>=4.67.1
+tqdm>=4.70.2
 
 # Logging and Monitoring
-python-json-logger>=2.0.0
+python-json-logger>=4.2.0
 
 # Testing
-pytest>=7.4.0
-pytest-django>=4.5.0
-pytest-asyncio>=0.21.0
+pytest>=9.2.0
+pytest-django>=4.14.0
+pytest-asyncio>=1.5.0
 factory-boy>=3.2.0
 
 # Optional: For better performance
