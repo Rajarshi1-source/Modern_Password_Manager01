@@ -28,7 +28,9 @@ import {
   setAccessToken,
   clearAccessToken,
   getAccessToken,
+  sessionSignal,
 } from './tokenStore';
+import { authHeader } from '../utils/authHeader';
 
 const COOKIE_LOGIN_URL = '/api/auth/cookie/token/';
 const COOKIE_REFRESH_URL = '/api/auth/cookie/token/refresh/';
@@ -46,6 +48,34 @@ const _commonHeaders = {
   'X-Requested-With': 'XMLHttpRequest',
 };
 
+// Finite: these requests hold the lock below, and initAuth awaits a refresh at
+// startup while App.jsx gates every route on it.
+const TIMEOUT_MS = 30000;
+
+/** The session a refresh was started for ended, or was replaced by another, while
+ *  the refresh was in flight: its answer must not touch the tokens stored now. */
+export class SessionChangedError extends Error {}
+
+// All tabs share the refresh cookie, so one request at a time may change it.
+// Otherwise a late refresh could overwrite the cookie of a newer sign-in, and of two
+// tabs refreshing together the second would be refused. Browsers offer the lock on
+// HTTPS and localhost only; elsewhere requests run as they come.
+const withCookieLock = (run) => (
+  typeof navigator !== 'undefined' && navigator.locks?.request
+    ? navigator.locks.request('auth-refresh-cookie', run)
+    : run()
+);
+
+/** The account a JWT names, or null. Only compares tokens; the server verifies them. */
+function userIdOf(token) {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return String(JSON.parse(atob(payload)).user_id);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Log in via the cookie endpoint. On success the backend sets the
  * HttpOnly refresh cookie and returns the access token in the JSON
@@ -57,7 +87,7 @@ const _commonHeaders = {
  * @returns {Promise<{access: string, user?: object}>}
  */
 export async function loginWithCookie({ username, password, legacy_password }) {
-  const resp = await axios.post(
+  const resp = await withCookieLock(() => axios.post(
     COOKIE_LOGIN_URL,
     legacy_password ? { username, password, legacy_password } : { username, password },
     {
@@ -65,12 +95,14 @@ export async function loginWithCookie({ username, password, legacy_password }) {
       // Set-Cookie is accepted by the browser.
       withCredentials: true,
       headers: _commonHeaders,
+      timeout: TIMEOUT_MS,
     },
-  );
+  ));
   const { access, user } = resp.data || {};
   if (!access) {
     throw new Error('cookie login: backend response missing access token');
   }
+  clearAccessToken(); // a refresh waiting since before this sign-in is not its own
   setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);
   return { access, user };
 }
@@ -80,41 +112,47 @@ export async function loginWithCookie({ username, password, legacy_password }) {
  * cookie. The cookie is rotated in place (Set-Cookie on the
  * response) and the new access token is stored in memory.
  *
- * Returns `null` if the refresh cookie is missing or expired —
- * the caller should treat that as "logged out". Does not throw on
- * 401 (the expected unauthenticated path).
+ * Returns `null` if the refresh cookie is missing or expired, or now
+ * belongs to another account (signed in to in another tab) — the
+ * caller should treat that as "logged out". Does not throw on
+ * 401 (the expected unauthenticated path). Throws SessionChangedError
+ * if this tab's session ended meanwhile.
  *
  * @returns {Promise<string | null>} the new access token, or null
  */
 export async function refreshAccessTokenViaCookie() {
+  const signal = sessionSignal();
+  const userId = userIdOf(authHeader().Authorization);
   try {
-    const resp = await axios.post(
+    const resp = await withCookieLock(() => axios.post(
       COOKIE_REFRESH_URL,
       null,
       {
         withCredentials: true,
         headers: _commonHeaders,
-        // Finite timeout: initAuth awaits this at startup, and App.jsx gates
-        // every route on it; a stall throws into initAuth's fall-through.
-        timeout: 30000,
+        timeout: TIMEOUT_MS,
+        signal,
         // Don't let an interceptor recursively trigger a refresh on
         // the refresh call itself. Callers that wire up an axios
         // interceptor should skip `config.url === COOKIE_REFRESH_URL`.
       },
-    );
+    ));
+    if (signal.aborted) throw new SessionChangedError();
     const { access } = resp.data || {};
-    if (!access) {
-      clearAccessToken();
+    // This tab shows, and holds the vault key of, the account it signed in to.
+    if (!access || (userId && userIdOf(access) !== userId)) {
+      setAccessToken(null);
       return null;
     }
     setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);
     return access;
   } catch (err) {
+    if (signal.aborted) throw new SessionChangedError();
     const status = err?.response?.status;
     if (status === 401) {
       // Backend already cleared the cookie if it was malformed; the
       // user is logged out.
-      clearAccessToken();
+      setAccessToken(null);
       return null;
     }
     // Network errors / 5xx bubble — these aren't an
@@ -131,12 +169,13 @@ export async function refreshAccessTokenViaCookie() {
  * locally regardless of whether the backend round-trip succeeds.
  */
 export async function logoutWithCookie() {
+  clearAccessToken(); // before the request too: cancels a refresh in flight
   try {
-    await axios.post(
+    await withCookieLock(() => axios.post(
       COOKIE_LOGOUT_URL,
       null,
-      { withCredentials: true, headers: _commonHeaders },
-    );
+      { withCredentials: true, headers: _commonHeaders, timeout: TIMEOUT_MS },
+    ));
   } catch {
     /* swallow — local cleanup must always run */
   } finally {
