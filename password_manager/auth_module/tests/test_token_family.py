@@ -282,7 +282,8 @@ class SignInDuringRevocationTests(TransactionTestCase):
 
     def test_a_sign_in_on_a_server_with_a_slower_clock_waits_too(self):
         now = timezone.now()
-        with patch('auth_module.login_verifier.timezone.now', return_value=now.replace(microsecond=0)):
+        with patch('auth_module.login_verifier.timezone.now', return_value=now.replace(microsecond=0)), \
+                transaction.atomic():
             revoke_sessions(self.user)
         slower = now.replace(microsecond=0) - timedelta(seconds=0.5)
         with patch('auth_module.login_verifier.timezone.now', return_value=slower), \
