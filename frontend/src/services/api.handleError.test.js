@@ -21,4 +21,20 @@ describe('ApiService.handleError', () => {
     expect(localStorage.getItem('token')).toBe('kept');
     localStorage.removeItem('token');
   });
+
+  it.each([
+    ['newer', 'keeps the tokens of a sign-in made meanwhile', 'newer'],
+    ['ended', 'clears those of the session that sent the request', null],
+  ])('on a 401 with the stored token "%s" %s', (stored, _what, left) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('accessToken', stored);
+    localStorage.setItem('refreshToken', `${stored}-refresh`);
+    ApiService.handleError({
+      response: { status: 401, data: {} },
+      config: { headers: { Authorization: 'Bearer ended' } },
+    });
+    expect(localStorage.getItem('accessToken')).toBe(left);
+    expect(localStorage.getItem('refreshToken')).toBe(left && `${left}-refresh`);
+    localStorage.clear();
+  });
 });

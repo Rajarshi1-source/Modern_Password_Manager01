@@ -113,7 +113,6 @@ Successfully implemented a comprehensive performance monitoring and optimization
     - Added `pandas>=2.0.0`
     - Added `numpy>=1.24.0`
     - Added `psutil>=5.9.0`
-    - Added `safety>=2.3.0`
     - Added `pip-audit>=2.6.0`
 
 ### Documentation
@@ -651,7 +650,19 @@ for rec in recommendations:
 
 **Solution**:
 ```bash
-pip install pip-audit safety
+pip install pip-audit
+# Optional fallback. Safety needs filelock<4, so it gets its own environment.
+# First remove any Safety left in the app's environment, or that copy is found first:
+pip uninstall -y safety           # with the app's environment active
+# pipx goes in the system Python, not the app's virtualenv:
+deactivate                       # if a virtual environment is active
+python -m pip install --user pipx  # externally managed Python (Debian/Ubuntu, Homebrew):
+                                  # sudo apt install pipx   or   brew install pipx
+python -m pipx ensurepath        # pipx from apt/brew: pipx ensurepath
+                                 # puts pipx's apps on PATH; open a new shell after it
+pipx install --force "safety==2.3.5"   # --force replaces a Safety pipx already has
+# Then reactivate the app's environment and check Safety is found from it:
+safety --version
 ```
 
 ### Frontend Metrics Not Reporting

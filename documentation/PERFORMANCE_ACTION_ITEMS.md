@@ -26,7 +26,7 @@ All core performance monitoring and optimization features have been implemented:
 
 ```bash
 cd password_manager
-pip install psutil scikit-learn pandas numpy joblib safety pip-audit
+pip install psutil scikit-learn pandas numpy joblib pip-audit
 ```
 
 **Why**: Required for performance monitoring and ML models
@@ -121,8 +121,13 @@ Add to cron (Linux/Mac):
 
 ```bash
 # Check dependencies daily at 2 AM
+PATH=/path/to/venv/bin:/usr/local/bin:/usr/bin:/bin
 0 2 * * * cd /path/to/password_manager && python manage.py check_dependencies --save
 ```
+
+Cron runs with a minimal `PATH`, so the `PATH=` line must name the app environment's `bin`
+directory: the job finds `python`, `pip` and `pip-audit` there. For the Safety fallback, add
+pipx's directory after it (`pipx environment --value PIPX_BIN_DIR`).
 
 Or Windows Task Scheduler:
 - Action: Run program
@@ -330,7 +335,7 @@ A: The system is GDPR-compliant. User data is minimal and retention is configura
 **Solution**: Need 100+ historical records, wait 1-2 days
 
 **Issue**: Dependency scanner fails  
-**Solution**: Install `pip-audit` and `safety`: `pip install pip-audit safety`
+**Solution**: Install `pip-audit` with `pip install pip-audit`. For the Safety fallback, install it in its own environment (it needs filelock<4). First remove any Safety left in the app's environment (`pip uninstall -y safety` with it active), or that copy is found first. Then, with no virtual environment active (run `deactivate` first), use the system Python: `python -m pip install --user pipx` (where that Python is externally managed, as on Debian/Ubuntu or Homebrew, install pipx from the system package manager instead: `sudo apt install pipx` or `brew install pipx`), `python -m pipx ensurepath` (for a pipx from the package manager, `pipx ensurepath`: the system Python cannot import that one), then open a new shell and run `pipx install --force "safety==2.3.5"` (`--force` replaces a Safety that pipx already installed; without it pipx keeps that version). Reactivate the app's environment, check that `safety --version` reports 2.3.5 there, and run the scanner from it; it passes Safety this environment's packages
 
 **Issue**: Frontend metrics not reporting  
 **Solution**: Check CORS, authentication, console errors

@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       deployment_target:
-        description: 'Deployment target'
+        description: 'Deployment target. Production ROLLS BACK: once a vault key has been replaced, not to a release without migration auth_module/0028'
         required: true
         default: 'staging'
         type: choice
@@ -166,11 +166,10 @@ jobs:
           # fits the full ML dep tree in the runner's disk budget.
           python -m pip install --no-cache-dir --upgrade pip "uv==0.13.15"
           uv pip install --system --no-cache -r requirements.txt
-          # safety is NOT pinned here: requirements.txt above already installs
-          # it (safety>=3.8.1, locked at 3.8.1) alongside packaging==25.0.
-          # Re-installing safety==2.3.5 on top forces packaging<22, so pip
-          # downgrades packaging inside the very environment the tests then run
-          # in. The `safety check` step below works on 3.x.
+          # safety runs in its own environment: it caps filelock <4, and the
+          # fixed filelock is 4.3.0+. Installed here it would downgrade it in
+          # the environment the tests run in.
+          pipx install --python "$(which python)" "safety==2.3.5"
           pip install --no-cache-dir pytest pytest-django pytest-cov flake8 black isort bandit
           # Show what we actually used vs what's left.
           df -h /
@@ -624,18 +623,28 @@ jobs:
 
       - name: Deploy to Kubernetes (Staging)
         run: |
-          # Update image tags
-          kubectl set image deployment/backend \
-            backend=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
-            -n password-manager-staging
+          # Workers before the backend, as in production, if staging runs any.
+          worker=$(kubectl get deployment/celery-worker -n password-manager-staging --ignore-not-found -o name)
+          if [ -n "${worker}" ]; then
+            kubectl set image deployment/celery-worker \
+              celery-worker=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
+              -n password-manager-staging
+            kubectl rollout status deployment/celery-worker -n password-manager-staging --timeout=300s
+          fi
 
+          # The frontend next, and wait for it: a new backend refuses some requests of
+          # an older frontend.
           kubectl set image deployment/frontend \
             frontend=${{ needs.setup.outputs.frontend_image }}:${{ github.sha }} \
             -n password-manager-staging
 
-          # Wait for rollout
-          kubectl rollout status deployment/backend -n password-manager-staging --timeout=300s
           kubectl rollout status deployment/frontend -n password-manager-staging --timeout=300s
+
+          kubectl set image deployment/backend \
+            backend=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
+            -n password-manager-staging
+
+          kubectl rollout status deployment/backend -n password-manager-staging --timeout=300s
 
       # Same opt-in Tor handling as deploy-production. k8s/tor.yaml is applied
       # by the operator and is not part of the staging manifests, so these
@@ -814,6 +823,24 @@ jobs:
           # Apply latest manifests
           kubectl apply -f k8s/production/ -n password-manager
 
+          # Workers first, and wait for them: a backend may queue a job that a worker
+          # from the previous release cannot run (a new recovery notice, say), and
+          # the user would lose that security email. Rollback goes the other way.
+          kubectl set image deployment/celery-worker \
+            celery-worker=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
+            -n password-manager
+
+          kubectl rollout status deployment/celery-worker -n password-manager --timeout=600s
+
+          # The frontend next, before any backend (backend-onion below included): a new
+          # backend refuses some requests of an older frontend, such as opening a vault
+          # whose key was replaced. Pages already open get that refusal until reloaded.
+          kubectl set image deployment/frontend \
+            frontend=${{ needs.setup.outputs.frontend_image }}:${{ github.sha }} \
+            -n password-manager
+
+          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
+
           # Update image tags with blue-green deployment
           kubectl set image deployment/backend \
             backend=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
@@ -823,21 +850,12 @@ jobs:
             websocket=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
             -n password-manager
 
-          kubectl set image deployment/celery-worker \
-            celery-worker=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
-            -n password-manager
-
           kubectl set image deployment/celery-beat \
             celery-beat=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
             -n password-manager
 
-          kubectl set image deployment/frontend \
-            frontend=${{ needs.setup.outputs.frontend_image }}:${{ github.sha }} \
-            -n password-manager
-
           # Wait for rollout
           kubectl rollout status deployment/backend -n password-manager --timeout=600s
-          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
 
       # Dark Protocol's Tor workloads are OPT-IN: k8s/tor.yaml is applied by the
       # operator and is not part of k8s/production/, so these Deployments may
@@ -978,19 +996,17 @@ jobs:
           fi
           echo "KUBECONFIG=${RUNNER_TEMP}/kubeconfig" >> "$GITHUB_ENV"
 
+      # Not refused here when a vault key has been replaced: only a target without
+      # auth_module/0028 is a problem (a vault whose key was replaced cannot be opened
+      # until it is rolled forward; nothing is lost), and a check on every rollback would also
+      # stop the safe ones, or fail when the backend it asks is the one that is down.
       - name: Rollback deployments
         run: |
           kubectl rollout undo deployment/backend -n password-manager
           kubectl rollout undo deployment/websocket -n password-manager
-          kubectl rollout undo deployment/celery-worker -n password-manager
           kubectl rollout undo deployment/celery-beat -n password-manager
-          kubectl rollout undo deployment/frontend -n password-manager
 
-          # Wait for rollback
           kubectl rollout status deployment/backend -n password-manager --timeout=300s
-          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
-
-          echo "Rollback completed!"
 
       # The deploy job rolls backend-onion and tor FORWARD on every release, so
       # a rollback that skips them leaves the onion listener serving the new
@@ -1019,6 +1035,21 @@ jobs:
               echo "${dep} not deployed; skipping (Dark Protocol reports Unavailable)."
             fi
           done
+
+      # After both backends (clearnet and onion), the reverse of the deploy: a newer
+      # backend refuses some requests of an older frontend.
+      - name: Rollback frontend
+        run: |
+          kubectl rollout undo deployment/frontend -n password-manager
+          kubectl rollout status deployment/frontend -n password-manager --timeout=300s
+
+      # Last, also after both backends: an older worker cannot run
+      # every job a newer backend queues, and would lose a recovery notice.
+      - name: Rollback Celery workers
+        run: |
+          kubectl rollout undo deployment/celery-worker -n password-manager
+          kubectl rollout status deployment/celery-worker -n password-manager --timeout=300s
+          echo "Rollback completed!"
 
       - name: Cleanup
         if: always()

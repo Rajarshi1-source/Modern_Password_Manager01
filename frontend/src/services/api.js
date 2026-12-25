@@ -2,7 +2,7 @@ import axios from 'axios';
 import DeviceFingerprint from '../utils/deviceFingerprint';
 import { attachGeolocationInterceptor } from './geolocation';
 import { authHeader } from '../utils/authHeader';
-import { clearStoredTokens } from '../utils/authStorage';
+import { clearTokensOfEndedSession } from '../utils/authStorage';
 
 // `x || '30000'` alone has a real gap: the STRING '0' is truthy, so
 // VITE_API_TIMEOUT=0 would survive that fallback and parse to the number 0 --
@@ -82,9 +82,10 @@ api.interceptors.request.use(async (config) => {
 // On a forced logout (401), clear every auth source authHeader() reads — the
 // in-memory tokenStore, plus localStorage accessToken / token / refreshToken —
 // and the device fingerprint, so a stale credential can't be reused after the
-// redirect. Mirrors errorHandler.handleAuthError.
-const clearAuthState = () => {
-  clearStoredTokens();
+// redirect. The 401 is about the session that sent the request: the stored tokens
+// of a newer sign-in, made in another tab, stay.
+const clearAuthState = (error) => {
+  clearTokensOfEndedSession(error.config?.headers?.Authorization);
   DeviceFingerprint.clear();
 };
 
@@ -99,7 +100,7 @@ api.interceptors.response.use(
     // (`_noAuthRedirect`): their 401 means "wrong recovery key", not an
     // expired session, and the page shows it.
     if (error.response && error.response.status === 401 && !error.config?._noAuthRedirect) {
-      clearAuthState();
+      clearAuthState(error);
 
       // Redirect to login if not already there
       if (!window.location.pathname.includes('/login')) {
@@ -185,7 +186,11 @@ const ApiService = {
   // their emails (auth_module/recovery_notice.py)
   recoveryNotices: {
     list: () => api.get('/auth/recovery-notices/'),
-    acknowledgeExposure: () => api.post('/auth/recovery-notices/acknowledge-exposure/'),
+    // `exposedSince`: the warning shown, so a newer unlock is not acknowledged with it.
+    // `loginVerifier`: needed while the key has not been replaced for it.
+    acknowledgeExposure: (exposedSince, loginVerifier) => api.post(
+      '/auth/recovery-notices/acknowledge-exposure/',
+      { exposed_since: exposedSince, login_verifier: loginVerifier }),
     cancel: (token) => api.post('/auth/recovery-notices/cancel/', { token }, { _noAuthRedirect: true }),
     cancelTimeLock: (token) => api.post('/auth/vault/time-locked/canary-ack/', { token }, { _noAuthRedirect: true }),
   },
@@ -297,7 +302,10 @@ const ApiService = {
     // Not a request failure: holderKeyStore writes this message for the user.
     if (error?.name === 'KeyStorageError') return { error: error.message };
 
-    console.error('API Error:', error);
+    // Never the error object: its config carries the request body, which can
+    // hold a login verifier, and console errors are reported (errorTracker).
+    console.error('API Error:', error?.config?.method?.toUpperCase(), error?.config?.url,
+      error?.message);
     
     if (error.response) {
       // The request was made and the server responded with an error status
@@ -306,14 +314,14 @@ const ApiService = {
       
       // Handle authentication errors
       if (error.response.status === 401 && !error.config?._noAuthRedirect) {
-        clearAuthState();
+        clearAuthState(error);
         window.location.href = '/login';
       }
       
       return error.response.data;
     } else if (error.request) {
       // The request was made but no response was received
-      console.error('No response received:', error.request);
+      console.error('No response received.');
       return { error: 'No response from server. Please check your connection.' };
     } else {
       // Something happened in setting up the request

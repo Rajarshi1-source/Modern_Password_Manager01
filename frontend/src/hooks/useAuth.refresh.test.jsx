@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import axios, { AxiosError } from 'axios';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { AuthProvider, useAuth } from './useAuth';
+import ApiService from '../services/api';
+
+const REFRESH_URL = '/api/auth/token/refresh/';
+const realAdapter = axios.defaults.adapter;
+const realLocation = window.location;
+let refresh; // settles the refresh request in flight
+
+const answer = (config, status, data = {}) => {
+  const response = { status, data, headers: {}, config };
+  return status < 400 ? response
+    : Promise.reject(new AxiosError('refused', 'ERR', config, null, response));
+};
+const signIn = (name) => {
+  localStorage.setItem('accessToken', `${name}-access`);
+  localStorage.setItem('refreshToken', `${name}-refresh`);
+};
+const stored = () => [localStorage.getItem('accessToken'), localStorage.getItem('refreshToken')];
+
+beforeEach(() => {
+  localStorage.clear();
+  delete window.location;
+  window.location = { href: '/vault' };
+  axios.defaults.adapter = vi.fn(async (config) => {
+    if (config.url === REFRESH_URL) {
+      return new Promise((resolve) => {
+        refresh = (status, data) => resolve(answer(config, status, data));
+      });
+    }
+    return answer(config, config.headers.Authorization === 'Bearer old-access' ? 401 : 200);
+  });
+  signIn('old');
+});
+
+afterEach(() => {
+  axios.defaults.adapter = realAdapter;
+  window.location = realLocation;
+});
+
+const requestsDuringRefresh = async () => {
+  const first = axios.post('/api/a/').catch((err) => err.response.status);
+  await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+  const waiting = axios.get('/api/b/').catch((err) => err.response.status);
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  return [first, waiting];
+};
+
+describe('a token refresh that outlives its session', () => {
+  afterEach(() => { refresh = undefined; });
+
+  it.each([
+    ['refused', 401, {}],
+    ['answered', 200, { access: 'late-access', refresh: 'late-refresh' }],
+  ])('leaves the session signed in since alone when %s', async (_name, status, data) => {
+    const requests = await requestsDuringRefresh();
+    signIn('new');
+    refresh(status, data);
+    expect(await Promise.all(requests)).toEqual([401, 401]);
+    expect(stored()).toEqual(['new-access', 'new-refresh']);
+    expect(window.location.href).toBe('/vault');
+  });
+
+  it('leaves that session alone when the caller handles the error too', async () => {
+    const handled = (err) => { ApiService.handleError(err); return err.response.status; };
+    const first = axios.post('/api/a/').catch(handled);
+    await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+    const waiting = axios.get('/api/b/').catch(handled);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    signIn('new');
+    refresh(401, {});
+    expect(await Promise.all([first, waiting])).toEqual([401, 401]);
+    expect(stored()).toEqual(['new-access', 'new-refresh']);
+    expect(window.location.href).toBe('/vault');
+  });
+
+  it('does not sign a signed-out browser in again', async () => {
+    const requests = await requestsDuringRefresh();
+    localStorage.clear();
+    refresh(200, { access: 'late-access', refresh: 'late-refresh' });
+    await Promise.all(requests);
+    expect(stored()).toEqual([null, null]);
+  });
+
+  it('still retries in the same session', async () => {
+    const requests = await requestsDuringRefresh();
+    refresh(200, { access: 'fresh-access', refresh: 'fresh-refresh' });
+    expect((await Promise.all(requests)).map((r) => r.status)).toEqual([200, 200]);
+    expect(stored()).toEqual(['fresh-access', 'fresh-refresh']);
+  });
+
+  it('still signs out when its own refresh token is refused', async () => {
+    const first = axios.post('/api/a/').catch((err) => err.response.status);
+    await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+    refresh(401);
+    expect(await first).toBe(401);
+    expect(stored()).toEqual([null, null]);
+    expect(window.location.href).toBe('/');
+  });
+
+  it.each([
+    ['refused', 401, {}],
+    ['answered', 200, { access: 'late-access', refresh: 'late-refresh' }],
+  ])('leaves it alone in a refresh the app asked for, when %s', async (_name, status, data) => {
+    localStorage.setItem('accessToken', 'valid-access');
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    const asked = result.current.refreshToken().catch((err) => err);
+    await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+    signIn('new');
+    await act(async () => {
+      refresh(status, data);
+      expect(await asked).toBeInstanceOf(Error);
+    });
+    expect(stored()).toEqual(['new-access', 'new-refresh']);
+    expect(axios.defaults.adapter.mock.calls.map(([config]) => config.url))
+      .not.toContain('/api/auth/token/blacklist/');
+  });
+});

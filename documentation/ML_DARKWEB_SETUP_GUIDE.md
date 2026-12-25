@@ -6,7 +6,7 @@ This guide will help you set up the ML-powered dark web monitoring feature in yo
 
 ## 📋 Prerequisites
 
-- Python 3.8+
+- Python 3.12 (for a later version, change `python3.12` in the setup command)
 - PostgreSQL 12+ (with pgvector extension recommended)
 - Redis 6.0+
 - Tor Browser (for dark web scraping)
@@ -21,14 +21,20 @@ This guide will help you set up the ML-powered dark web monitoring feature in yo
 ```bash
 cd password_manager
 
-# Install ML dependencies
-pip install -r ml_dark_web/requirements_ml_darkweb.txt
-
-# Install spaCy model
+# Create the application's Python 3.12 environment (skip if it exists), activate it and
+# install into it; stops at the first step that fails.
+# Windows (cmd): the same lines, with `py -3.12` for `python3.12`,
+# `call venv\Scripts\activate.bat` for the `source` line and ^ for each trailing \
+# An older environment may hold Safety, which needs filelock<4.
+python3.12 -m venv venv && \
+source venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r requirements.txt -r ml_dark_web/requirements_ml_darkweb.txt && \
 python -m spacy download en_core_web_sm
 
 # Optional: Install pgvector for PostgreSQL
-pip install pgvector
+source venv/bin/activate && \
+pip --require-virtualenv install pgvector
 ```
 
 ### Step 2: Update Settings
@@ -89,13 +95,20 @@ python ml_dark_web/training/train_breach_classifier.py --samples 10000 --epochs 
 ### Step 6: Start Services
 
 ```bash
+# Open each terminal in the repository root; each needs the environment.
 # Terminal 1: Django
+cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 python manage.py runserver
 
 # Terminal 2: Celery Worker
+cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 celery -A password_manager worker -l info
 
 # Terminal 3: Celery Beat (Scheduled Tasks)
+cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 celery -A password_manager beat -l info
 ```
 

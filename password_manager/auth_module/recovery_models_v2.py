@@ -44,6 +44,15 @@ under an older master password to still recover the vault: every active
 ``RecoveryWrappedDEK`` row references the same ``dek_id``, so any factor can
 unwrap a copy of the DEK and the vault stays decryptable.
 
+Replacing the DEK
+-----------------
+After a recovery compromise whoever completed the recovery may hold the DEK, so
+``wrapped_dek_view.VaultKeyReplaceView`` swaps in a new one with a new ``dek_id``
+and revokes every factor, since each wraps the old DEK. The old DEK stays in
+``retired_keys``, encrypted under the DEK that replaced it, so rows and backups
+still sealed under it remain readable. That costs nothing: only a holder of the
+new DEK can open the entry, and whoever holds the old DEK already has it.
+
 Multi-Factor Mesh
 -----------------
 ``RecoveryWrappedDEK`` lets the same DEK be wrapped under multiple independent
@@ -52,6 +61,7 @@ local passkey). Recovery succeeds if *any* factor's KEK can be reconstructed
 client-side and used to unwrap its blob.
 """
 
+import hashlib
 import uuid
 
 from django.contrib.auth.models import User
@@ -85,14 +95,48 @@ class VaultWrappedDEK(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     rotated_at = models.DateTimeField(null=True, blank=True)
+    retired_keys = models.JSONField(
+        default=list,
+        # Also in the schema, so a process on the previous release (which
+        # does not know the column) can still enroll a vault key.
+        db_default=[],
+        blank=True,
+        help_text="Replaced DEKs, oldest first: [{v, dek_id, iv, wrapped}], each "
+                  "encrypted under the DEK that replaced it; server never inspects 'wrapped'.",
+    )
+    key_replaced_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'vault_wrapped_dek'
         verbose_name = 'Vault Wrapped DEK'
         verbose_name_plural = 'Vault Wrapped DEKs'
+        constraints = [
+            # Also stops a process on a release that does not know `wdek-2`
+            # (wrapped_dek_view.REPLACED_ENVELOPE_VERSION) from storing the envelope
+            # without that label, which would let an old page open the vault again.
+            models.CheckConstraint(
+                condition=models.Q(retired_keys=[]) | models.Q(blob__v='wdek-2'),
+                name='replaced_vault_key_is_labelled',
+            ),
+        ]
 
     def __str__(self):
         return f"VaultWrappedDEK(user={self.user.username}, dek_id={self.dek_id})"
+
+
+def replaced_key_proof(auth_hash):
+    """The form of ``auth_hash`` stored for a factor of a replaced key."""
+    return hashlib.sha256(f'retired-keys:{auth_hash.lower()}'.encode()).hexdigest()
+
+
+def stored_auth_hash(auth_hash, wrapped):
+    """What a new factor of ``wrapped`` stores as its ``auth_hash``.
+
+    Once the key has been replaced this is not the proof itself. A release from
+    before key replacement compares the two directly, so it refuses the recovery:
+    completed there, a page that cannot read the retired keys would hold the new
+    key, show an item not yet moved as an empty form and save over it."""
+    return replaced_key_proof(auth_hash) if wrapped.retired_keys else auth_hash
 
 
 class RecoveryWrappedDEK(models.Model):
@@ -146,7 +190,8 @@ class RecoveryWrappedDEK(models.Model):
     # which is freely obtainable from the anonymous lookup endpoint
     # and would let any caller who knows a username DoS the user's
     # vault by submitting a garbage envelope. Stored as a 64-char
-    # lowercase hex string. blank='' for back-compat with rows
+    # lowercase hex string (hashed once more for a replaced key, see
+    # ``stored_auth_hash``). blank='' for back-compat with rows
     # enrolled before the field existed; rotation rejects empty.
     # Recovery secrets have ≥130 bits of entropy (26-char alphanumeric
     # for tier 1; 32 random bytes for tier 2/3) so the stored hash is

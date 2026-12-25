@@ -65,3 +65,17 @@ export function clearStoredTokens() {
   localStorage.removeItem(LEGACY_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
 }
+
+/**
+ * As `clearStoredTokens`, for a session the server has ended. The in-memory token
+ * is this tab's own. The stored ones are kept if they are not that session's:
+ * another tab shares them and may have signed in meanwhile. If it was only a refresh of the ended session, the server refuses it.
+ *
+ * @param {string} [authorization]  the Authorization header that session sent
+ */
+export function clearTokensOfEndedSession(authorization) {
+  clearAccessToken();
+  const stored = localStorage.getItem(ACCESS_TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY);
+  if (authorization && stored && `Bearer ${stored}` !== authorization) return;
+  clearStoredTokens();
+}

@@ -350,7 +350,6 @@ joblib>=1.3.0            ✅ For model persistence
 pandas>=2.0.0            ✅ For data manipulation
 numpy>=1.24.0            ✅ For numerical operations
 psutil>=5.9.0            ✅ For system monitoring
-safety>=2.3.0            ✅ For vulnerability scanning
 pip-audit>=2.6.0         ✅ For dependency auditing
 ```
 
@@ -481,7 +480,7 @@ All files are correctly created and integrated! The system is **production-ready
 ### 1. Install Dependencies (Required)
 ```bash
 cd password_manager
-pip install psutil scikit-learn pandas numpy joblib safety pip-audit
+pip install psutil scikit-learn pandas numpy joblib pip-audit
 ```
 
 ### 2. Run Migrations (Required)

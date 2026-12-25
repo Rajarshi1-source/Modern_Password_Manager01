@@ -387,6 +387,8 @@ const ExportVault = ({ onClose }) => {
   const [status, setStatus] = useState('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [exportedCount, setExportedCount] = useState(0);
+  const [skippedCount, setSkippedCount] = useState(0);
+  const [attemptedCount, setAttemptedCount] = useState(0);
 
   const handleExport = async () => {
     setIsExporting(true);
@@ -409,6 +411,9 @@ const ExportVault = ({ onClose }) => {
         for (const item of itemsToDecrypt) {
           try {
             const data = await decryptEnvelope(item.encrypted_data);
+            if (data?._staleDek || data?._legacyPlaintext) {
+              throw new Error('item could not be read with this session\'s keys');
+            }
             allDecryptedItems.push({ ...item, data, _decrypted: true, _lazyLoaded: false });
             // Count only successfully decrypted items (the UI labels this
             // "Decrypting items… (N)"); failures are skipped, not counted.
@@ -451,6 +456,8 @@ const ExportVault = ({ onClose }) => {
       a.click();
       URL.revokeObjectURL(url);
 
+      setSkippedCount(items.length - allDecryptedItems.length);
+      setAttemptedCount(items.length);
       setStatus('success');
     } catch (error) {
       console.error('Export failed:', error);
@@ -572,12 +579,18 @@ const ExportVault = ({ onClose }) => {
               <FaCheckCircle />
             </SuccessIcon>
             <SuccessText>
-              <strong>Export Complete!</strong>
-              <div>Your vault has been exported successfully. Check your downloads folder.</div>
+              <strong>{skippedCount ? 'Export incomplete' : 'Export Complete!'}</strong>
+              <div>
+                {skippedCount
+                  ? `${skippedCount} of ${attemptedCount} items could not be decrypted and are not in the file.`
+                  : 'Your vault has been exported successfully. Check your downloads folder.'}
+              </div>
             </SuccessText>
-            <span className="sr-only" data-testid="export-status">
-              Vault export successful and data integrity verified
-            </span>
+            {skippedCount ? null : (
+              <span className="sr-only" data-testid="export-status">
+                Vault export successful and data integrity verified
+              </span>
+            )}
           </SuccessMessage>
         )}
 

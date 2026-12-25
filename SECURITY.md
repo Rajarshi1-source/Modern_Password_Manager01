@@ -58,7 +58,7 @@ Scans are required:
 - **Severity:** High (Potential Key Leak)
 - **Issue:** `ecdsa.SigningKey.sign_digest()` is vulnerable to timing attacks on P-256 curve, potentially leaking nonces.
 - **Mitigation:** We do not perform P-256 signing operations directly; dependency usage is limited to non-signing contexts or verified safe paths.
-- **Status:** Accepted risk (Upstream considers side-channel out of scope). sendgrid uses ecdsa only to verify Event Webhook signatures with a public key, which holds no secret, and nothing here calls that helper. Suppression (PYSEC-2026-1325) renewed 2026-10-29 to 2026-12-28 in `password_manager/pip-audit-ignores.txt`.
+- **Status:** Accepted risk (Upstream considers side-channel out of scope). sendgrid uses ecdsa only to verify Event Webhook signatures with a public key, which holds no secret, and nothing here calls that helper. Suppression (PYSEC-2026-1325) renewed 2026-12-22 to 2027-02-26 in `password_manager/pip-audit-ignores.txt`; removing the unused sendgrid, with the direct ecdsa requirements and pins, is tracked in issue #626.
 
 ### 5️⃣ `nltk` – Model-Artifact Path Traversal (CVE-2026-81726) — RESOLVED 2026-10-24
 - **Advisory:** GHSA-8mgp-746c-j5xp / PYSEC-2026-3740, affecting every nltk release up to 3.10.3.
@@ -72,11 +72,9 @@ Scans are required:
 - **Advisories:** CVE-2026-115778 (conch telnet), CVE-2026-115774 (mail IMAP4), CVE-2026-115775 (words XML stream), CVE-2026-115776 (words IRC), CVE-2026-115877 (`twisted.web.http` bare CR/LF in header values, request smuggling) and CVE-2026-83813 (`twisted.names` DNS client accepts an answer from any source address).
 - **Resolution:** Fixed in Twisted 26.10.0, the stable release after 26.10.0rc1; the same bump and removal as entry 6.
 
-### 8️⃣ `filelock` – lock-file handling (fixed only in 4.2.1)
-- **Source:** Indirect dependency (huggingface-hub, torch, transformers, safety). `safety` 3.8.1, the newest release, requires `filelock<4.0`, so 4.2.1 cannot be installed while `safety` is a runtime requirement.
-- **Advisories:** CVE-2026-112940 (`ReadWriteLock` symlink following on Linux), CVE-2026-112913 (the same locks' SQLite side files on Windows), CVE-2026-112907 (soft-lock markers read by path on Windows); and a second batch on 2026-10-29: CVE-2026-112909, -112939, -112935, -112912, -112910, -112938, -112911, -112908, -112936 and -112915 (symlink, hard-link, marker and ACL attacks on lock files).
-- **Mitigation:** No code here or in the installed packages uses `ReadWriteLock`; the soft-lock advisory is Windows-only, and the backend runs in Linux containers (huggingface-hub falls back to a soft lock only on filesystems without `flock`). Every advisory in the second batch needs another local account that can create or rename files in the lock's directory; the backend image runs a single non-root account, so there is none inside the container. The model cache (`MLDarkWebConfig.MODELS_DIR`) sits in the application tree. In k8s and `docker/docker-compose.yml` that is the image's own read-only copy, with the pinned model baked in and loaded offline; only the development `docker-compose.yml` bind-mounts it from the host, where only the checkout's owner should be able to write it.
-- **Status:** Accepted risk with a short expiry (2026-11-23) in `password_manager/pip-audit-ignores.txt`. Fix by moving `safety` out of the runtime requirements into the CI job that runs it, then raising `filelock` to `>=4.2.1` in every requirements file.
+### 8️⃣ `filelock` – lock-file handling — RESOLVED 2026-12-20
+- **Advisories:** the 13 of 2026-10 (CVE-2026-1129xx, fixed in 4.2.1) and 27 published since (CVE-2026-1443xx / -1444xx, fixed in 4.3.0 or earlier).
+- **Resolution:** `safety` requires `filelock<4.0`, so it left the runtime requirements; `ci.yml`, `backend-ci.yml` and `security-multi-scanner.yml` install it in its own environment through `pipx`; `security.yml` still installs it with `pip`, in a job that ships nothing. Every `filelock` floor and pin is past 4.3.0, and the suppressions were removed from `password_manager/pip-audit-ignores.txt` instead of renewed.
 
 ---
 

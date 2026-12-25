@@ -68,7 +68,7 @@ docker-compose exec backend python manage.py createsuperuser
 ```bash
 # 1. Backend
 cd password_manager
-python -m venv venv
+python3.12 -m venv venv  # Windows: py -3.12 -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python manage.py migrate
@@ -85,10 +85,12 @@ redis-server
 
 # 4. Celery Worker (new terminal)
 cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 celery -A password_manager worker -l info
 
 # 5. WebSocket Server (new terminal)
 cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 daphne -p 8001 password_manager.asgi:application
 ```
 
@@ -99,20 +101,29 @@ daphne -p 8001 password_manager.asgi:application
 ### Automated (Recommended)
 
 ```bash
-# Windows
-scripts\setup_ml_training.bat
+# From the repository root, in the environment from "Manual Setup" above: the script
+# stops without one, and must not run in another one if the activation fails.
+# Windows (cmd)
+call password_manager\venv\Scripts\activate.bat && scripts\setup_ml_training.bat
 
 # Linux/Mac
-chmod +x scripts/setup_ml_training.sh
+source password_manager/venv/bin/activate && \
+chmod +x scripts/setup_ml_training.sh && \
 ./scripts/setup_ml_training.sh
 ```
 
 ### Manual
 
 ```bash
-cd password_manager
-pip install -r ml_dark_web/requirements_ml_darkweb.txt
-python -m spacy download en_core_web_sm
+# Needs the environment from "Manual Setup" above; stops at the first step that fails.
+# Windows (cmd): the same lines, with `call venv\Scripts\activate.bat` for the `source` line
+# and ^ for each trailing \
+# An older environment may hold Safety, which needs filelock<4.
+cd password_manager && \
+source venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r ml_dark_web/requirements_ml_darkweb.txt && \
+python -m spacy download en_core_web_sm && \
 python ml_dark_web/training/train_all_models.py --models all --samples 10000 --epochs 10
 ```
 

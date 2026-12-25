@@ -74,6 +74,7 @@ sudo apt-get update
 sudo apt-get install -y \
     python3.12 \
     python3.12-dev \
+    python3.12-venv \
     python3-pip \
     redis-server \
     postgresql-15 \
@@ -81,20 +82,30 @@ sudo apt-get install -y \
     nginx \
     supervisor \
     git \
-    build-essential
+    build-essential \
+    cmake
 
 # Install PostgreSQL pgvector extension
-cd /tmp
-git clone https://github.com/pgvector/pgvector.git
-cd pgvector
-make
-sudo make install
+( build_dir="$(mktemp -d)" && \
+  cd "$build_dir" && \
+  git clone https://github.com/pgvector/pgvector.git && \
+  cd pgvector && \
+  make && \
+  sudo make install )
 ```
 
 ### Python Packages
 
 ```bash
-pip install -r password_manager/ml_dark_web/requirements_ml_darkweb.txt
+# Run from the repository root. Installs into the environment the services below run
+# from, created here if it does not exist; stops at the first step that fails.
+# An older environment may hold Safety, which needs filelock<4.
+{ [ -e /opt/venv/bin/activate ] || {
+    sudo install -d -o "$USER" /opt/venv && python3.12 -m venv /opt/venv; }; } && \
+source /opt/venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r password_manager/requirements.txt \
+    -r password_manager/ml_dark_web/requirements_ml_darkweb.txt && \
 pip install gunicorn daphne channels-redis
 ```
 
@@ -550,13 +561,17 @@ locust -f locustfile.py --host=https://yourdomain.com
 
 ### Git Hooks
 
-Create `deploy.sh`:
+Create `deploy.sh`. Do not let it deploy the release that adds vault key replacement (migration
+`auth_module/0027`): update to that one by hand, once the Celery queue is empty and in the order
+under "Quick Deployment Commands" in `documentation/DEPLOYMENT_QUICK_REFERENCE.md`.
 
 ```bash
 #!/bin/bash
+set -e  # stop at the first step that fails
 cd /opt/password_manager
 git pull origin main
 source /opt/venv/bin/activate
+pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py collectstatic --noinput

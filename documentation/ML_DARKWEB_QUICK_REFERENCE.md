@@ -4,25 +4,38 @@
 
 ### Setup (First Time)
 ```bash
-# Install dependencies
-pip install -r ml_dark_web/requirements_ml_darkweb.txt
+cd password_manager
 
-# Run migrations
-python manage.py migrate ml_dark_web
-
-# Train models (10 minutes)
+# Create the application's Python 3.12 environment (skip if it exists), activate it and
+# install into it, then migrate and train the models (10 minutes); stops at the first
+# step that fails.
+# Windows (cmd): the same lines, with `py -3.12` for `python3.12`,
+# `call venv\Scripts\activate.bat` for the `source` line and ^ for each trailing \
+# An older environment may hold Safety, which needs filelock<4.
+python3.12 -m venv venv && \
+source venv/bin/activate && \
+pip --require-virtualenv uninstall -y safety && \
+pip install -r requirements.txt -r ml_dark_web/requirements_ml_darkweb.txt && \
+python manage.py migrate ml_dark_web && \
 python ml_dark_web/training/train_breach_classifier.py
 ```
 
 ### Start Services
 ```bash
+# Open each terminal in the repository root; each needs the environment.
 # Terminal 1: Django
+cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 python manage.py runserver
 
 # Terminal 2: Celery
+cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 celery -A password_manager worker -l info
 
 # Terminal 3: Celery Beat
+cd password_manager
+source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
 celery -A password_manager beat -l info
 ```
 

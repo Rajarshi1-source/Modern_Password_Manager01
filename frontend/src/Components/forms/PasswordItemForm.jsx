@@ -288,18 +288,20 @@ const PasswordItemForm = ({ initialValues = {}, onSubmit, onCancel }) => {
     ...initialValues
   };
   
-  const validationSchema = Yup.object({
+  // Yup 1.x takes `then` as a function, and two fields that depend on each
+  // other must be named as a pair, or building the schema throws.
+  const validationSchema = Yup.object().shape({
     name: Yup.string().required('Name is required'),
     password: Yup.string().required('Password is required'),
     username: Yup.string().when('email', {
       is: email => !email || email.length === 0,
-      then: Yup.string().required('Username or email is required'),
+      then: schema => schema.required('Username or email is required'),
     }),
     email: Yup.string().when('username', {
       is: username => !username || username.length === 0,
-      then: Yup.string().email('Invalid email format').required('Username or email is required'),
+      then: schema => schema.email('Invalid email format').required('Username or email is required'),
     }),
-  });
+  }, [['username', 'email']]);
   
   const handlePasswordSelect = (password, formikProps) => {
     formikProps.setFieldValue('password', password);

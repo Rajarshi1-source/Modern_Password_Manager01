@@ -73,6 +73,35 @@ Backend:
 
 ## ⚡ Quick Deployment Commands
 
+Deploy the frontend first, or both together: the backend refuses an older frontend the key of a
+vault whose key was replaced, so its users could not open that vault until the frontend is out.
+A page that is already open is refused the same way until it is reloaded. That is on purpose: an
+older page shows an item it cannot read as empty, and saving it would lose the item.
+
+Do not start while the Celery `default` queue is backed up; let the workers empty it first. This
+prints nothing once no job waits (`-n`: the database in `CELERY_BROKER_URL`):
+`redis-cli -n 1 --scan --pattern 'default*'`. A security notice queued by a release from before key
+replacement does not say when its event happened. If support unlocks the account while it waits, its
+"this wasn't me" link still works afterwards, and following it locks the account again.
+
+Then update every backend (the optional `backend-onion` too) in the same rollout, and do not leave
+it half done. Through a backend still on the older release, a vault whose key was replaced does not
+open until that backend is updated; nothing is lost. After 3 days or more like that, an open older
+page could also use up a time-locked recovery without finishing it, and the owner would have to
+enroll that factor again.
+
+### Frontend Deployment
+```bash
+# 1. Navigate to frontend
+cd frontend
+
+# 2. Deploy to Vercel
+vercel --prod
+
+# OR for Netlify
+netlify deploy --prod --dir=dist
+```
+
 ### Backend Deployment
 ```bash
 # 1. SSH into server
@@ -86,6 +115,7 @@ git pull origin main
 source venv/bin/activate
 
 # 4. Install dependencies
+pip --require-virtualenv uninstall -y safety  # an older environment may hold it; it needs filelock<4
 pip install -r password_manager/requirements.txt
 
 # 5. Run migrations
@@ -97,18 +127,6 @@ python manage.py collectstatic --noinput
 
 # 7. Restart services
 sudo supervisorctl restart all
-```
-
-### Frontend Deployment
-```bash
-# 1. Navigate to frontend
-cd frontend
-
-# 2. Deploy to Vercel
-vercel --prod
-
-# OR for Netlify
-netlify deploy --prod --dir=dist
 ```
 
 ---
@@ -280,12 +298,36 @@ on:
     paths:
       - 'password_manager/**'
 
+permissions:
+  contents: read
+  actions: read  # to find the frontend deploy
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
-      
+        with:
+          fetch-depth: 0  # to compare with the deployed frontend
+
+      # A new backend refuses requests an older frontend makes. Continue once the last
+      # frontend deploy that succeeded (below) has this commit's frontend; stop if none
+      # does, also when an earlier push changed it and its deploy failed.
+      - name: Wait for the frontend deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            live=$(gh run list --workflow frontend.yml --branch main --event push \
+              --status success --limit 1 --json headSha --jq '.[].headSha')
+            git fetch -q origin main  # a newer push may be the one deployed
+            if [ -n "$live" ] && { git merge-base --is-ancestor "$GITHUB_SHA" "$live" ||
+                git diff --quiet "$live" "$GITHUB_SHA" -- frontend/; }; then exit 0; fi
+            sleep 15
+          done
+          echo "The frontend of $GITHUB_SHA is not deployed. Deploy it, then run this again."
+          exit 1
+
       - name: Deploy to server
         uses: appleboy/ssh-action@master
         with:
@@ -293,9 +335,12 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
+            set -e
             cd /opt/password_manager
-            git pull origin main
+            git fetch origin main
+            git merge --ff-only ${{ github.sha }}  # the commit checked above, not a newer one
             source venv/bin/activate
+            pip --require-virtualenv uninstall -y safety
             pip install -r password_manager/requirements.txt
             cd password_manager
             python manage.py migrate
@@ -313,6 +358,11 @@ on:
     branches: [main]
     paths:
       - 'frontend/**'
+
+# One at a time, so an older build cannot finish last and replace a newer one.
+concurrency:
+  group: frontend-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -338,12 +388,21 @@ jobs:
           VITE_API_BASE_URL: ${{ secrets.API_URL }}
           VITE_WS_URL: ${{ secrets.WS_URL }}
       
+      # Re-running an old run would publish its old frontend. To go back on purpose,
+      # use `vercel rollback` (see Quick Rollback).
+      - name: Stop if main has a newer frontend
+        run: |
+          git fetch -q --depth=1 origin main
+          git diff --quiet HEAD FETCH_HEAD -- frontend/ || {
+            echo "main has a newer frontend than $GITHUB_SHA. Deploy that one."; exit 1; }
+
       - name: Deploy to Vercel
         uses: amondnet/vercel-action@v20
         with:
           vercel-token: ${{ secrets.VERCEL_TOKEN }}
           vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
           vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          vercel-args: '--prod'  # without it this is only a preview deployment
           working-directory: frontend
 ```
 
@@ -552,6 +611,17 @@ location /api/ {
 - AWS: https://health.aws.amazon.com/health/status
 
 ### Quick Rollback
+
+Once anyone has replaced a vault key, do not roll back to a release without that feature
+(migration `auth_module/0028`, the later of its two). Fix forward instead:
+
+- **Backend:** it does not return the retired keys, and browsers refuse the key it sends for a
+  vault whose key was replaced, so those vaults cannot be opened until you roll forward again.
+  It also refuses a recovery that uses a factor added after the replacement, and the
+  database refuses its password changes for such a vault (`auth_module/0028`).
+- **Frontend (`vercel rollback`):** it cannot open a vault whose key was replaced, with either
+  backend.
+
 ```bash
 # Backend
 git revert HEAD

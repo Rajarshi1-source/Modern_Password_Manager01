@@ -343,7 +343,7 @@ import PerformanceMonitoring from './Components/admin/PerformanceMonitoring';
 #### Install Dependencies
 ```bash
 cd password_manager
-pip install psutil scikit-learn pandas numpy joblib safety pip-audit
+pip install psutil scikit-learn pandas numpy joblib pip-audit
 ```
 
 #### Run Migrations

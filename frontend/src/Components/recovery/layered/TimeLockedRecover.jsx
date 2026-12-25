@@ -153,7 +153,7 @@ export default function TimeLockedRecover({ onSuccess }) {
     setBusy(true);
     setError('');
     try {
-      const r = await recoveryFactorService.pollTimeLockRelease(username);
+      const r = await recoveryFactorService.pollTimeLockRelease(username, dlrec.fileId ?? null);
       if (!r.ready) {
         setReleaseAfter(r.releaseAfter || releaseAfter);
         setError('The delay has not elapsed yet. Please come back later.');
@@ -189,7 +189,7 @@ export default function TimeLockedRecover({ onSuccess }) {
       setRecoveredFactor(factor);
       setPhase('change-password');
     } catch (err) {
-      setError(err?.message || 'Recovery failed.');
+      setError(err?.response?.data?.error || err?.message || 'Recovery failed.');
     } finally {
       setBusy(false);
     }

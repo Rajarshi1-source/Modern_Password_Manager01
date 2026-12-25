@@ -97,7 +97,8 @@ permissions:
 jobs:
   e2e:
     name: Playwright E2E
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59 has no browsers for ubuntu-26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     # 2026-10-05: raised 60 -> 90. Measured from the run logs, not guessed:
     # setup is ~13-16 min and the Playwright step ~45 min, because ~30-39 of
     # the failures each burn the full 60s per-test timeout (workers: 1) before
@@ -145,6 +146,8 @@ jobs:
       # guardian_recovery.spec.js does in minutes what takes days, and 3/hour
       # on the wrapped-key endpoint would stop its last unlock.
       RECOVERY_THROTTLE_RATE: 1000/hour
+      # The recovery specs together set more than 3 new passwords from one address.
+      RECOVERY_COMPLETE_RATE: 1000/hour
 
     services:
       postgres:
@@ -244,13 +247,13 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       # Before the main run, which stops at --max-failures=40 and has yet to
-      # reach this spec. Its own --output and reporter, as the main run clears
+      # reach these specs. Its own --output and reporter, as the main run clears
       # test-results/ and rewrites e2e-report/.
       - name: Run guardian recovery E2E test
         id: guardian
         working-directory: ./frontend
         run: >-
-          npx playwright test e2e/guardian_recovery.spec.js
+          npx playwright test e2e/guardian_recovery.spec.js e2e/vault_key_replace.spec.js
           --project=chromium --retries=0 --trace=retain-on-failure
           --reporter=list --output=guardian-test-results
 
@@ -284,7 +287,7 @@ jobs:
         # empty/useless playwright-report artifact. This flag records a
         # trace directly on failure regardless of retry count, without
         # re-enabling retries.
-        run: npm run test:e2e:ci -- --trace=retain-on-failure --grep-invert "recovers with guardians"
+        run: npm run test:e2e:ci -- --trace=retain-on-failure --grep-invert "recovers with guardians|the owner replaces the"
         continue-on-error: true
 
       - name: Note when Playwright never ran

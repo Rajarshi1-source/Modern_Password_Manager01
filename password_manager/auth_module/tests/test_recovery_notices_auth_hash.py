@@ -20,6 +20,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -46,7 +47,11 @@ def _b64(raw):
 def _run_tasks_in_process(test):
     for task in (send_password_reset_email, send_recovery_notice, notify_passkey_recovery_started,
                  start_guardian_recovery):
-        patcher = patch.object(task, 'delay', side_effect=lambda *a, _t=task: _t.apply(args=a))
+        # delay() goes through apply_async too.
+        patcher = patch.object(
+            task, 'apply_async',
+            side_effect=lambda args=None, kwargs=None, headers=None, _t=task, **_: _t.apply(
+                args=args, kwargs=kwargs, headers=headers))
         patcher.start()
         test.addCleanup(patcher.stop)
 
@@ -488,7 +493,7 @@ class NoticeCancelRaceTests(TestCase):
 
     def test_a_broker_outage_neither_breaks_a_recovery_nor_loses_the_notice(self):
         from auth_module.recovery_notice import notify
-        with patch.object(send_recovery_notice, 'delay', side_effect=OSError('broker down')), \
+        with patch.object(send_recovery_notice, 'apply_async', side_effect=OSError('broker down')), \
                 patch('auth_module.recovery_notice._fallback_pool') as pool, \
                 self.captureOnCommitCallbacks(execute=True):
             notify(self.user, 'reset_completed')
@@ -506,6 +511,59 @@ class NoticeCancelRaceTests(TestCase):
                 patch('auth_module.recovery_notice._fallback_pool'):
             self.assertEqual(self.anon.post('/api/auth/passkey-recovery/initiate/', {
                 'username_or_email': 'owner'}, format='json').status_code, 200)
+
+
+class NoticeMessageTests(TestCase):
+    """What a notice's queued message holds, on both sides of a rollout."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('owner', 'owner@example.com', VERIFIER)
+
+    def test_a_worker_from_before_the_event_time_can_run_it(self):
+        import inspect
+
+        from auth_module.recovery_notice import notify
+
+        def previous_release(user_id, event, ip_address=None, user_agent='',
+                             recovery_factor_id=None):
+            pass
+
+        with patch.object(send_recovery_notice, 'apply_async') as queued, \
+                self.captureOnCommitCallbacks(execute=True):
+            notify(self.user, 'reset_completed')
+        inspect.signature(previous_release).bind(*queued.call_args.kwargs['args'])
+        self.assertIn('occurred_at', queued.call_args.kwargs['headers'])
+
+    def test_a_job_the_previous_release_queued_still_runs(self):
+        send_recovery_notice.apply(args=(self.user.pk, 'reset_completed', None, '', None))
+        RecoveryNotice.objects.get(user=self.user, event='reset_completed')
+
+    def test_the_event_time_reaches_the_notice(self):
+        from auth_module.quantum_recovery_models import RecoveryAuditLog
+        from auth_module.recovery_notice import notify
+        with self.captureOnCommitCallbacks() as queued:
+            notify(self.user, 'reset_completed')
+        RecoveryAuditLog.objects.create(user=self.user, event_type='account_unlocked', event_data={})
+        for run_on in ('queue', 'fallback'):
+            with self.subTest(run_on):
+                RecoveryNotice.objects.all().delete()
+                self._deliver(queued[0], run_on)
+                notice = RecoveryNotice.objects.get(user=self.user)
+                self.assertEqual(notice.cancel_until, notice.created_at)  # superseded
+
+    def _deliver(self, callback, run_on):
+        if run_on == 'queue':
+            with patch.object(send_recovery_notice, 'apply_async',
+                              side_effect=lambda args, headers: send_recovery_notice.apply(
+                                  args=args, headers=headers)):
+                callback()
+            return
+        with patch.object(send_recovery_notice, 'apply_async', side_effect=OSError('down')), \
+                patch('auth_module.recovery_notice._fallback_pool') as pool:
+            callback()
+        with patch('auth_module.recovery_notice.connections.close_all'):
+            run, *args = pool.submit.call_args.args
+            run(*args)
 
 
 class ConcurrencyAndInputTests(TestCase):
@@ -656,6 +714,240 @@ class UnlockLockedAccountTests(TestCase):
         owners.refresh_from_db()
         self.assertEqual(enrolled.status, 'revoked')
         self.assertEqual(owners.status, 'active')
+
+    def test_a_factor_enrolled_before_a_late_replacement_notice_is_revoked(self):
+        # The swap commits at T; a factor is enrolled at T+5 min; the notice is
+        # written at T+2 h, past NOTICE_LAG. The swap's own time bounds the period.
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        owners = self._factor('passkey', age=timedelta(days=30))
+        swapped = timezone.now() - timedelta(hours=2)
+        VaultWrappedDEK.objects.filter(user=self.user).update(key_replaced_at=swapped)
+        enrolled = self._factor('recovery_key', age=timedelta(hours=2) - timedelta(minutes=5))
+        link = create_notice(self.user, 'vault_key_replaced').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        # After a replacement support must confirm it, as no factor may remain.
+        self._unlock('--revoke-last-recovery-factor')
+        enrolled.refresh_from_db()
+        owners.refresh_from_db()
+        self.assertEqual(enrolled.status, 'revoked')
+        self.assertEqual(owners.status, 'active')
+
+    def test_a_factor_enrolled_after_a_replacement_nobody_was_told_of_is_revoked(self):
+        # The swap's notice was lost; the lock comes from the unlock's late one.
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        swapped = timezone.now() - timedelta(hours=2)
+        VaultWrappedDEK.objects.filter(user=self.user).update(key_replaced_at=swapped)
+        enrolled = self._factor('recovery_key', age=timedelta(hours=2) - timedelta(minutes=5))
+        link = create_notice(self.user, 'account_unlocked').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        self._unlock('--revoke-last-recovery-factor')
+        enrolled.refresh_from_db()
+        self.assertEqual(enrolled.status, 'revoked')
+
+    def _unlocked_then_replaced(self, unlocked, swapped):
+        """An unlock, then a key replacement whose notice was lost."""
+        from auth_module.quantum_recovery_models import RecoveryAuditLog
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        entry = RecoveryAuditLog.objects.create(
+            user=self.user, event_type='account_unlocked', event_data={})
+        RecoveryAuditLog.objects.filter(pk=entry.pk).update(timestamp=timezone.now() - unlocked)
+        VaultWrappedDEK.objects.filter(user=self.user).update(key_replaced_at=timezone.now() - swapped)
+
+    def test_a_factor_enrolled_after_an_unlock_reported_days_late_is_revoked(self):
+        # The replacement is older than the cancel window and has no notice, so
+        # only the disputed unlock's own time shows the factor came after it.
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        owners = self._factor('passkey')
+        self._unlocked_then_replaced(timedelta(hours=97), timedelta(hours=96))
+        enrolled = self._factor('recovery_key', age=timedelta(hours=96) - timedelta(minutes=5))
+        link = create_notice(self.user, 'account_unlocked').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        self._unlock()
+        enrolled.refresh_from_db()
+        owners.refresh_from_db()
+        self.assertEqual(enrolled.status, 'revoked')
+        self.assertEqual(owners.status, 'active')
+
+    def test_an_earlier_unlock_and_replacement_do_not_cost_the_owner_a_factor(self):
+        # Both are over and undisputed; a later reset is what gets cancelled.
+        self._vault()
+        self._unlocked_then_replaced(timedelta(hours=97), timedelta(hours=96))
+        owners = self._factor('recovery_key', age=timedelta(hours=95))
+        self._lock()
+        self._unlock()
+        owners.refresh_from_db()
+        self.assertEqual(owners.status, 'active')
+
+    def test_acknowledging_an_old_unlock_late_does_not_cost_the_owner_a_factor(self):
+        # The unlock's notice was lost, so the acknowledgement records one. A
+        # reset cancelled right after must not reach back to that unlock.
+        from auth_module.recovery_notice import acknowledge_exposure, unacknowledged_exposure
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=10))
+        owners = self._factor('recovery_key', age=timedelta(days=9))
+        self.assertEqual(acknowledge_exposure(self.user), 'done')
+        self.assertIsNone(unacknowledged_exposure(self.user))
+        self._lock()
+        self._unlock()
+        owners.refresh_from_db()
+        self.assertEqual(owners.status, 'active')
+
+    def _assert_a_superseded_notice_does_not_cost_a_factor(self, event):
+        # Unlocked eleven and ten days ago; the older event's notice arrives only
+        # today, then the owner cancels an unrelated reset.
+        from auth_module.recovery_notice import create_notice
+        happened = timezone.now() - timedelta(days=11)
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=11), timedelta(days=11))
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=11))
+        owners = self._factor('recovery_key', age=timedelta(days=9))
+        create_notice(self.user, event, occurred_at=happened)
+        self._lock()
+        self._unlock()
+        owners.refresh_from_db()
+        self.assertEqual(owners.status, 'active')
+
+    def test_a_superseded_unlock_notice_does_not_cost_the_owner_a_factor(self):
+        self._assert_a_superseded_notice_does_not_cost_a_factor('account_unlocked')
+
+    def test_a_superseded_replacement_notice_does_not_cost_the_owner_a_factor(self):
+        self._assert_a_superseded_notice_does_not_cost_a_factor('vault_key_replaced')
+
+    def _redelivered(self, event):
+        """Told of the event in time, then its task runs again days later.
+        Returns a factor of the owner's from in between, and the second link."""
+        from auth_module.models import RecoveryNotice
+        from auth_module.recovery_notice import create_notice
+        self._vault()
+        happened = timezone.now() - timedelta(hours=96)
+        self._unlocked_then_replaced(timedelta(hours=96), timedelta(hours=96))
+        told = create_notice(self.user, event)
+        RecoveryNotice.objects.filter(pk=told.pk).update(
+            created_at=happened + timedelta(minutes=1), cancel_until=happened + timedelta(hours=72))
+        owners = self._factor('recovery_key', age=timedelta(hours=94))
+        self._factor('passkey')
+        return owners, create_notice(self.user, event, occurred_at=happened + timedelta(seconds=1)).cancel_link
+
+    def test_a_notice_sent_twice_does_not_cost_the_owner_a_factor(self):
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                owners, _ = self._redelivered(event)
+                self._lock()
+                self._unlock()
+                owners.refresh_from_db()
+                self.assertEqual(owners.status, 'active')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
+    def test_a_notice_sent_twice_does_not_begin_the_period(self):
+        # The second one comes four hours before the reset the owner cancels, and a
+        # factor was enrolled just before it.
+        from auth_module.models import RecoveryNotice
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                self._redelivered(event)
+                again = timezone.now() - timedelta(hours=4)
+                second = RecoveryNotice.objects.filter(event=event).latest('created_at')
+                RecoveryNotice.objects.filter(pk=second.pk).update(
+                    created_at=again, cancel_until=again + timedelta(hours=72))
+                owners = self._factor('social_mesh', age=timedelta(hours=4, minutes=30))
+                self._lock()
+                self._unlock()
+                owners.refresh_from_db()
+                self.assertEqual(owners.status, 'active')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
+    def test_a_second_notice_counts_when_the_first_was_never_sent(self):
+        from auth_module.models import RecoveryNotice
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                enrolled, _ = self._redelivered(event)
+                first = RecoveryNotice.objects.filter(event=event).earliest('created_at')
+                RecoveryNotice.objects.filter(pk=first.pk).update(email_sent=False)
+                self._lock()
+                self._unlock()
+                enrolled.refresh_from_db()
+                self.assertEqual(enrolled.status, 'revoked')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
+    def test_disputing_the_event_itself_from_a_notice_sent_twice_still_reaches_back(self):
+        from auth_module.recovery_notice import cancel_from_notice
+        for event in ('account_unlocked', 'vault_key_replaced'):
+            with self.subTest(event), transaction.atomic():
+                enrolled, link = self._redelivered(event)
+                self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+                self._unlock()
+                enrolled.refresh_from_db()
+                self.assertEqual(enrolled.status, 'revoked')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
+    def test_a_factor_named_by_a_superseded_notice_is_still_revoked(self):
+        from auth_module.recovery_notice import create_notice
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=10))
+        used = self._factor('recovery_key')
+        other = self._factor('passkey')
+        create_notice(self.user, 'recovery_completed', recovery_factor_id=used.pk,
+                      occurred_at=timezone.now() - timedelta(days=11))
+        self._lock()
+        self._unlock()
+        used.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual((used.status, other.status), ('revoked', 'active'))
+
+    def _late_share_release(self, event, ago=timedelta(hours=4)):
+        """Shares released before an unlock ten days ago; their notice came ``ago``, by
+        default outside NOTICE_LAG of the reset the owner is about to cancel."""
+        from auth_module.recovery_notice import create_notice
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=20))
+        self._factor('passkey')
+        late = create_notice(self.user, event, occurred_at=timezone.now() - timedelta(days=11))
+        when = timezone.now() - ago
+        RecoveryNotice.objects.filter(pk=late.pk).update(created_at=when, cancel_until=when)
+
+    def test_shares_reported_by_a_superseded_notice_still_revoke_the_social_factor(self):
+        for event in ('guardian_recovery_completed', 'social_recovery_completed'):
+            with self.subTest(event), transaction.atomic():
+                self._late_share_release(event)
+                social = self._factor('social_mesh')
+                self._lock()
+                self._unlock()
+                social.refresh_from_db()
+                self.assertEqual(social.status, 'revoked')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
+    def test_shares_reported_by_a_superseded_notice_keep_a_replaced_social_factor_revoked(self):
+        from auth_module.recovery_models_v2 import RecoveryWrappedDEK
+        self._late_share_release('guardian_recovery_completed')
+        old = self._factor('social_mesh')
+        RecoveryWrappedDEK.objects.filter(pk=old.pk).update(status='revoked', revoked_at=timezone.now())
+        self._factor('social_mesh', age=timedelta(0))
+        self._lock()
+        self._unlock()
+        self.assertFalse(RecoveryWrappedDEK.objects.filter(
+            user=self.user, factor_type='social_mesh', status='active').exists())
+
+    def test_shares_released_before_an_unlock_do_not_cost_a_social_factor_enrolled_after_it(self):
+        for ago in (timedelta(hours=4), timedelta(minutes=10)):
+            with self.subTest(ago), transaction.atomic():
+                self._late_share_release('guardian_recovery_completed', ago)
+                owners = self._factor('social_mesh', age=timedelta(days=9))
+                self._lock()
+                self._unlock()
+                owners.refresh_from_db()
+                self.assertEqual(owners.status, 'active')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
 
     def _lock_from_last_mail(self):
         from auth_module.recovery_notice import cancel_from_notice
@@ -827,7 +1119,14 @@ class UnlockLockedAccountTests(TestCase):
         client.force_authenticate(self.user)
         listed = client.get('/api/auth/recovery-notices/').json()
         self.assertIsNotNone(listed['vault_exposed_since'])
-        r = client.post('/api/auth/recovery-notices/acknowledge-exposure/')
+        # Until the key is replaced, closing it takes the master password: the
+        # one the owner sets on getting back in (the unlock leaves none usable).
+        self.user.set_password(VERIFIER)
+        self.user.save(update_fields=['password'])
+        ack = '/api/auth/recovery-notices/acknowledge-exposure/'
+        seen = listed['vault_exposed_since']
+        self.assertEqual(client.post(ack, {'exposed_since': seen}, format='json').status_code, 403)
+        r = client.post(ack, {'exposed_since': seen, 'login_verifier': VERIFIER}, format='json')
         self.assertEqual(r.status_code, 200)
         self.assertIsNone(client.get('/api/auth/recovery-notices/').json()['vault_exposed_since'])
         self.assertEqual(APIClient().post('/api/auth/recovery-notices/acknowledge-exposure/').status_code, 401)
@@ -881,6 +1180,89 @@ class UnlockLockedAccountTests(TestCase):
         only.refresh_from_db()
         self.assertTrue(self.user.is_active)
         self.assertEqual(only.status, 'revoked')
+
+    def test_unlocking_after_a_key_replacement_needs_a_decision(self):
+        # The replacement removed every factor, so support has none to restore.
+        # Its own notice may not exist yet: the key's row says so already.
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        link = create_notice(self.user, 'reset_completed').cancel_link
+        VaultWrappedDEK.objects.filter(user=self.user).update(key_replaced_at=timezone.now())
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        with self.assertRaises(CommandError):
+            self._unlock()
+        self._factor('recovery_key')  # enrolled before the period: a way back
+        self._unlock()
+        self.assertTrue(self.user.is_active)
+
+    def test_a_replacement_reported_late_still_needs_a_decision(self):
+        # Its notice written hours after it: the lock's window still covers it.
+        from datetime import timedelta
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        VaultWrappedDEK.objects.filter(user=self.user).update(
+            key_replaced_at=timezone.now() - timedelta(hours=5))
+        link = create_notice(self.user, 'vault_key_replaced').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        with self.assertRaises(CommandError):
+            self._unlock()
+
+    def test_a_replacement_reported_after_the_window_still_needs_a_decision(self):
+        # Written four days late: its own notice still says it happened.
+        from datetime import timedelta
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        VaultWrappedDEK.objects.filter(user=self.user).update(
+            key_replaced_at=timezone.now() - timedelta(hours=96))
+        link = create_notice(self.user, 'vault_key_replaced').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        with self.assertRaises(CommandError):
+            self._unlock()
+
+    def test_a_replacement_long_before_the_lock_still_needs_a_decision(self):
+        # Its notice never written, and the lock came days later from another
+        # event: with no factor left, the master password is still the only way in.
+        from datetime import timedelta
+        from auth_module.recovery_models_v2 import VaultWrappedDEK
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        self._vault()
+        VaultWrappedDEK.objects.filter(user=self.user).update(
+            key_replaced_at=timezone.now() - timedelta(hours=200))
+        link = create_notice(self.user, 'reset_completed').cancel_link
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        with self.assertRaises(CommandError):
+            self._unlock()
+
+    def test_an_older_unlock_notice_written_late_does_not_reopen_the_warning(self):
+        from auth_module.recovery_notice import (
+            acknowledge_exposure, create_notice, unacknowledged_exposure)
+        happened = timezone.now()
+        self._lock()
+        self._unlock()
+        acknowledge_exposure(self.user)
+        create_notice(self.user, 'account_unlocked', occurred_at=happened)
+        self.assertIsNone(unacknowledged_exposure(self.user))
+
+    def test_the_replacement_email_says_what_a_lock_cannot_undo(self):
+        from auth_module.recovery_notice import create_notice
+        create_notice(self.user, 'vault_key_replaced')
+        self.assertIn('Support cannot undo the replacement', mail.outbox[-1].body)
+
+    def test_a_notice_written_after_an_unlock_cannot_lock_the_account(self):
+        # Queued before support's unlock, written after it: the unlock ended
+        # every older link, and this one is older too.
+        from auth_module.recovery_notice import cancel_from_notice, create_notice
+        happened = timezone.now()
+        self._lock()
+        self._unlock()
+        link = create_notice(self.user, 'vault_key_replaced', occurred_at=happened).cancel_link
+        self.assertNotIn(link, mail.outbox[-1].body)
+        self.assertFalse(cancel_from_notice(re.search(self.TOKEN, link).group(1)))
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
 
     def test_unlock_restores_the_account_without_the_lockers_credentials(self):
         from auth_module.models import UserPasskey

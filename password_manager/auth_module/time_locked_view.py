@@ -52,6 +52,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from auth_module.login_verifier import lock_sessions
 from auth_module.recovery_throttling import (
     RecoveryNoticeCancelThrottle,
     RecoveryThrottle,
@@ -59,7 +60,7 @@ from auth_module.recovery_throttling import (
     RecoveryCompleteThrottle,
 )
 from auth_module.time_locked_models import TimeLockedRecovery, ServerHalfReleaseLog
-from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK
+from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK, stored_auth_hash
 from auth_module.quantum_recovery_models import RecoveryAuditLog
 from shared.client_ip import get_client_ip
 
@@ -304,8 +305,9 @@ class TimeLockedEnrollBundleView(APIView):
         with transaction.atomic():
             # The dek_id supplied must match the user's current
             # wrapped-DEK (proof-of-DEK-possession). Locking the row
-            # here prevents a concurrent master-password rotation from
-            # changing dek_id under us.
+            # here prevents a concurrent key replacement from changing
+            # dek_id under us. The account is locked before it, as there.
+            lock_sessions(request.user.pk)
             try:
                 wrapped = (
                     VaultWrappedDEK.objects
@@ -361,7 +363,7 @@ class TimeLockedEnrollBundleView(APIView):
                 dek_id=wrapped.dek_id,
                 blob=blob,
                 factor_meta=factor_meta,
-                auth_hash=auth_hash,
+                auth_hash=stored_auth_hash(auth_hash, wrapped),
             )
 
             RecoveryAuditLog.objects.create(
@@ -597,6 +599,36 @@ class TimeLockedReleaseView(APIView):
                     'error': 'delay not elapsed',
                     'release_after': rec.release_after.isoformat(),
                 }, status=403)
+
+            # A page from before key replacement is refused by recover-rotate, so
+            # do not let it use up the share, which is given out once. Asked only here,
+            # where the caller would get the share, so it tells a guesser nothing sooner.
+            if (request.data.get('reads_retired_keys') is not True
+                    and VaultWrappedDEK.objects.filter(user=user).exclude(retired_keys=[]).exists()):
+                ServerHalfReleaseLog.objects.create(
+                    recovery=rec, succeeded=False, refusal_reason='outdated_page',
+                    ip_address=ip, user_agent=ua,
+                )
+                return Response(
+                    {'error': 'This page is out of date. Reload it and start the recovery again.'},
+                    status=409,
+                )
+
+            # Nor a recovery file from another enrollment (a key replacement retires one):
+            # it does not fit this share. Each file and its enrollment hold the same random
+            # `file_id`; both lack it if made before it existed. Older pages do not send it.
+            if ('file_id' in request.data
+                    and request.data['file_id'] != (rec.half_metadata or {}).get('file_id')):
+                ServerHalfReleaseLog.objects.create(
+                    recovery=rec, succeeded=False, refusal_reason='other_enrollment',
+                    ip_address=ip, user_agent=ua,
+                )
+                return Response(
+                    {'error': 'This recovery file is from an earlier setup. Reload this page and '
+                              'start again with your newest recovery file; you will not have to '
+                              'wait again.'},
+                    status=409,
+                )
 
             ServerHalfReleaseLog.objects.create(
                 recovery=rec, succeeded=True,

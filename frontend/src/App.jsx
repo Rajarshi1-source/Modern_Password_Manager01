@@ -14,7 +14,7 @@ import LoadingIndicator from './Components/common/LoadingIndicator';
 import ErrorBoundary from './Components/common/ErrorBoundary';
 import ApiService from './services/api';
 import { clearStoredUser } from './utils/userStorage';
-import { setSessionToken } from './utils/authStorage';
+import { clearTokensOfEndedSession, setSessionToken } from './utils/authStorage';
 import toast, { Toaster } from 'react-hot-toast';
 import oauthService from './services/oauthService';
 import SessionMonitor from './Components/security/SessionMonitor';
@@ -83,6 +83,8 @@ const RecoveryDashboard = lazy(() => import('./Components/admin/RecoveryDashboar
 // Dashboard views
 const VaultDashboard = lazy(() => import('./Components/dashboard/VaultDashboard'));
 const BehavioralRecoveryStatus = lazy(() => import('./Components/dashboard/BehavioralRecoveryStatus'));
+
+const VAULT_KEY_REPLACED_FLAG = 'vaultKeyReplaced';
 
 // Route wrapper: feeds the styled VaultDashboard with live vault items and
 // the VaultContext mutations (PR B — read-write). Favorite toggles are
@@ -1920,6 +1922,41 @@ function App() {
     }
   }, [authLogout, navigate]);
 
+  // Replacing the vault key ends every session on the server, so this tab
+  // clears its own credentials and reloads, which drops every key and decrypted
+  // item it holds. It does not call handleLogout: the server would refuse those
+  // requests, and waiting for them would keep the old keys in memory. The message
+  // has to survive the reload.
+  const handleVaultKeyReplaced = useCallback((sentWith) => {
+    // Only the message after the reload: a full storage must not stop the sign-out.
+    try { sessionStorage.setItem(VAULT_KEY_REPLACED_FLAG, '1'); } catch { /* no message */ }
+    sessionVaultCrypto.clearSessionKey();
+    sessionVaultCryptoV3.clearSessionKey();
+    // The reload drops what is on screen, so no storage failure may stop it.
+    [
+      () => ApiService.clearDeviceFingerprint(),
+      () => clearTokensOfEndedSession(sentWith),
+      () => clearStoredUser('user'),
+    ].forEach((clear) => {
+      try { clear(); } catch (err) { console.warn('Sign-out could not clear storage:', err); }
+    });
+    window.location.assign('/');
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem(VAULT_KEY_REPLACED_FLAG)) return;
+      sessionStorage.removeItem(VAULT_KEY_REPLACED_FLAG);
+    } catch { return; } // storage is blocked: no message, but the app must still load
+    toast.success(
+      <span data-testid="replace-vault-key-done">
+        Your vault key was replaced and every session has ended. Sign in again
+        with the same master password, then enroll new recovery factors.
+      </span>,
+      { id: 'vault-key-replaced', duration: 30000 },
+    );
+  }, []);
+
   // Raises the persistent, user-facing signal for the v3 wrapped-DEK desync
   // `handleLogin` detects (see its `DEK_UNWRAP_FAILURE_MESSAGE` branch).
   // Declared here, AFTER `handleLogout`, purely so its CTA can close over
@@ -2328,7 +2365,7 @@ function App() {
                 <Route path="/recovery/guardian-approve" element={<GuardianApprove />} />
                 <Route path="/recovery/time-lock/cancel" element={<TimeLockCancel />} />
                 <Route path="/security/recovery-notices" element={
-                  !isAuthenticated ? <Navigate to="/" /> : <RecoveryNotices />
+                  !isAuthenticated ? <Navigate to="/" /> : <RecoveryNotices onVaultKeyReplaced={handleVaultKeyReplaced} />
                 } />
                 <Route path="/recovery/key/enroll-v2" element={
                   !isAuthenticated ? <Navigate to="/" /> : <RecoveryKeyEnrollV2 />

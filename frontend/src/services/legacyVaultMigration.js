@@ -19,7 +19,8 @@
  *     them under v3. No-op if nothing is left to migrate. The first
  *     per-account run does the bulk of the work; subsequent runs
  *     catch items that missed the first pass (network blip, PUT
- *     failure, etc.).
+ *     failure, etc.). It then moves rows still sealed under a replaced
+ *     v3 DEK onto the current one (`reencryptRetiredKeyItems`).
  *
  * ZK invariant: the master password and DEK never leave the
  * browser. Each rewrite is decrypt-with-old / encrypt-with-new /
@@ -108,6 +109,68 @@ async function fetchAllVaultItems() {
   return out;
 }
 
+const STALE_ITEMS_URL = '/api/auth/vault/wrapped-dek/stale-items/';
+
+/**
+ * Re-encrypt rows still sealed under a replaced DEK. A row that cannot be read
+ * stays as it is, under a key that is still kept, and any failure (a 429 on a
+ * large vault, say) just leaves the rest for the next login.
+ *
+ * @returns {Promise<number>} How many rows moved to the current DEK.
+ */
+async function reencryptRetiredKeyItems() {
+  let rewritten = 0;
+  try {
+    // From a random row to the end, then from the start back to it: a pass cut
+    // short (the page cap, a 429) begins elsewhere next time, so rows this
+    // browser cannot move never keep it from reaching the ones after them.
+    const start = crypto.randomUUID();
+    let after = start;
+    let wrapped = false;
+    for (let page = 0; page < FETCH_ALL_MAX_PAGES; page += 1) {
+      // eslint-disable-next-line no-await-in-loop -- sequential by design
+      const { data } = await axios.get(STALE_ITEMS_URL, { params: after ? { after } : {} });
+      const items = [];
+      for (const row of data.items) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const plain = await sessionVaultCryptoV3.decryptItem(row.encrypted_data);
+          // `{}` is how decryptItem answers an envelope it cannot parse: writing
+          // that back would replace the row with an empty item.
+          if (plain?._staleDek || plain?._legacyPlaintext || !Object.keys(plain || {}).length) {
+            continue;
+          }
+          items.push({
+            id: row.id,
+            updated_at: row.updated_at,
+            // eslint-disable-next-line no-await-in-loop
+            encrypted_data: await sessionVaultCryptoV3.encryptItem(plain),
+          });
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.warn(`legacyVaultMigration: left item ${row.id} as it is:`, err?.message);
+        }
+      }
+      if (items.length) {
+        // eslint-disable-next-line no-await-in-loop
+        const { data: written } = await axios.post(STALE_ITEMS_URL, { items });
+        rewritten += written.rewritten;
+      }
+      after = data.next;
+      if (!after) {
+        if (wrapped) break;
+        wrapped = true;
+      } else if (wrapped && after >= start) {
+        break;
+      }
+    }
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn('legacyVaultMigration: re-encryption resumes at next login:', err?.message);
+  }
+  return rewritten;
+}
+
 /**
  * Walk vault items and re-encrypt any that still live in the legacy
  * v2 envelope under the active v3 DEK. Safe to call on every login —
@@ -133,13 +196,14 @@ export async function migrateRemainingV2Items() {
   // can't double-rewrite the same items from two tabs.
   if (inFlightSweep) return inFlightSweep;
   inFlightSweep = (async () => {
-    let list;
+    // Without the list only the v2 pass is skipped: the retired-key pass below
+    // has a list of its own.
+    let list = [];
     try {
       list = await fetchAllVaultItems();
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn('legacyVaultMigration: could not list vault items:', err);
-      return { migratedCount: 0, totalCount: 0 };
     }
 
     let migratedCount = 0;
@@ -218,6 +282,9 @@ export async function migrateRemainingV2Items() {
         // eslint-disable-next-line no-console
         console.warn(`legacyVaultMigration: rewrite failed for ${item.id}:`, err);
       }
+    }
+    if (sessionVaultCryptoV3.hasRetiredKeys()) {
+      migratedCount += await reencryptRetiredKeyItems();
     }
     return { migratedCount, totalCount: list.length };
   })().finally(() => {

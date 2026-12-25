@@ -18,6 +18,26 @@ from shared.log_safe import log_safe
 logger = logging.getLogger(__name__)
 
 
+class ExposureAcknowledgeThrottle(SimpleRateThrottle):
+    """Per user, for closing the exposure warning: it can check the master
+    password, so it must not allow guessing it."""
+    scope = 'exposure_acknowledge'
+    rate = '10/hour'
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {'scope': self.scope, 'ident': request.user.pk}
+
+
+class VaultKeySweepThrottle(SimpleRateThrottle):
+    """Per user, for re-encrypting rows after a vault key replacement. Its own
+    budget: a large vault must not use up the vault operations the app needs."""
+    scope = 'vault_key_sweep'
+    rate = '600/hour'
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {'scope': self.scope, 'ident': request.user.pk}
+
+
 class RecoveryThrottle(SimpleRateThrottle):
     """
     Strict rate limiting for recovery operations.
@@ -97,8 +117,10 @@ class RecoveryCompleteThrottle(SimpleRateThrottle):
     scope = 'recovery_complete'
     
     def get_cache_key(self, request, view):
+        # Per endpoint: asking for a time-locked share must not use up the tries for
+        # setting the new password, which come after the one-time share is handed out.
         ident = self.get_ident(request)
-        return f'throttle_recovery_complete_{ident}'
+        return f'throttle_recovery_complete_{view.__class__.__name__}_{ident}'
     
     def get_rate(self):
         return getattr(settings, 'RECOVERY_COMPLETE_RATE', '3/hour')

@@ -62,3 +62,9 @@ export async function signupAndLogin(page, options) {
 
   return { email, password };
 }
+
+// `page.goto` would drop the in-memory vault session the owner just unlocked.
+export const navigateInApp = (page, to) => page.evaluate((target) => {
+  window.history.pushState({}, '', target);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}, to);

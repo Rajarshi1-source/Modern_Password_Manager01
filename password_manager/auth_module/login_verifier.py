@@ -24,6 +24,8 @@ and, if it matches, replaces it with the verifier; from then on
 import base64
 import binascii
 import logging
+import time
+from datetime import timedelta
 
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
@@ -83,19 +85,33 @@ def mark_login_verifier(user):
     )
 
 
-def revoke_sessions(user):
+def revoke_sessions(user, same_second=False):
     """End every session of ``user`` after its credential was replaced
     through recovery or an email reset: blacklist its live refresh tokens,
-    drop its legacy DRF token, and record the time so access tokens issued
-    before it are refused too (``access_token_revoked``)."""
+    drop its legacy DRF token and its Django sessions, and record the time so access tokens issued
+    before it are refused too (``access_token_revoked``).
+
+    ``same_second`` also refuses access tokens issued in the current second,
+    for a caller whose user is not signed in again at once."""
     from rest_framework.authtoken.models import Token
     from .models import LoginVerifierState
     # Taken before the scan below, so a refresh in flight either finishes
     # first (and its new token is in the scan) or waits and then finds its
     # presented token blacklisted (see lock_sessions).
     lock_sessions(user.pk)
+    revoked_at = timezone.now()
+    if same_second:
+        revoked_at = revoked_at.replace(microsecond=0) + timedelta(seconds=1)
+    # Never moved back: a later revocation in the same second as a
+    # ``same_second`` one would otherwise accept that second's tokens again.
+    current = (
+        LoginVerifierState.objects.filter(user=user)
+        .values_list('sessions_revoked_at', flat=True).first()
+    )
+    if current is not None and current > revoked_at:
+        revoked_at = current
     LoginVerifierState.objects.update_or_create(
-        user=user, defaults={'sessions_revoked_at': timezone.now()},
+        user=user, defaults={'sessions_revoked_at': revoked_at},
     )
     try:
         from rest_framework_simplejwt.token_blacklist.models import (
@@ -115,6 +131,30 @@ def revoke_sessions(user):
             ignore_conflicts=True,
         )
     Token.objects.filter(user=user).delete()
+    _end_django_sessions(user)
+
+
+def _end_django_sessions(user):
+    """Delete the account's server-side Django sessions (a passkey sign-in
+    and the admin create them). A vault-key replacement leaves the password,
+    and so the session's auth hash, unchanged, so these would otherwise stay
+    valid. The session table has no user column: live rows are decoded.
+    Session engines that keep nothing enumerable server-side (cache,
+    signed cookies) are left to their expiry."""
+    from django.conf import settings
+    if settings.SESSION_ENGINE not in (
+            'django.contrib.sessions.backends.db',
+            'django.contrib.sessions.backends.cached_db'):
+        return
+    from importlib import import_module
+    from django.contrib.auth import SESSION_KEY
+    from django.contrib.sessions.models import Session
+    store = import_module(settings.SESSION_ENGINE).SessionStore
+    pk = str(user.pk)
+    for row in Session.objects.filter(expire_date__gt=timezone.now()).iterator():
+        if str(row.get_decoded().get(SESSION_KEY)) == pk:
+            # Through the store, so cached_db drops its cache entry too.
+            store(session_key=row.session_key).delete()
 
 
 def lock_sessions(user_id):
@@ -125,9 +165,31 @@ def lock_sessions(user_id):
     write its replacement token after the revocation's scan, and that token
     would outlive the reset. A refresh takes this lock and then re-checks
     the presented token against the blacklist. Must run inside
-    ``transaction.atomic()`` (SQLite ignores the lock)."""
+    ``transaction.atomic()`` (SQLite ignores the lock).
+
+    FOR NO KEY UPDATE, not FOR UPDATE: inserting a row that references the
+    account (an audit entry, say) takes FOR KEY SHARE on it, so a full lock
+    held while waiting on such a request's rows would deadlock with it."""
     from django.contrib.auth import get_user_model
-    get_user_model().objects.select_for_update().filter(pk=user_id).exists()
+    get_user_model().objects.select_for_update(no_key=True).filter(pk=user_id).exists()
+
+
+def wait_for_revocation_cutoff(sender, instance, created=False, raw=False, **kwargs):
+    """post_save on OutstandingToken, which each sign-in writes before it
+    issues the access token: ``revoke_sessions(same_second=True)`` refuses
+    access tokens issued before the start of the next second, so a sign-in
+    inside that second waits for it rather than get a token already refused."""
+    from .models import LoginVerifierState
+    if not created or raw or instance.user_id is None:
+        return
+    cutoff = (
+        LoginVerifierState.objects.filter(user_id=instance.user_id)
+        .values_list('sessions_revoked_at', flat=True).first()
+    )
+    if cutoff is not None:
+        delay = (cutoff - timezone.now()).total_seconds()
+        if 0 < delay <= 1:
+            time.sleep(delay)
 
 
 def access_token_revoked(user, token):
@@ -136,7 +198,8 @@ def access_token_revoked(user, token):
 
     Compares whole seconds (``iat`` has no fraction), so a token issued in
     the same second as the revocation is still accepted; that keeps a
-    sign-in right after a recovery working."""
+    sign-in right after a recovery working. ``revoke_sessions(same_second=True)``
+    closes that second."""
     from .models import LoginVerifierState
     revoked_at = (
         LoginVerifierState.objects.filter(user=user)

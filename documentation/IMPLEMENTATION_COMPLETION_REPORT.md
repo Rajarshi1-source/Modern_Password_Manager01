@@ -453,8 +453,10 @@ python train_all_models.py --models breach_classifier --samples 5000 --epochs 5
 
 1. **Start Development Environment**:
    ```bash
+   # Open each terminal in the repository root.
    # Terminal 1: Backend
    cd password_manager
+   source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
    python manage.py runserver
    
    # Terminal 2: Frontend
@@ -462,18 +464,23 @@ python train_all_models.py --models breach_classifier --samples 5000 --epochs 5
    npm run dev
    
    # Terminal 3: Celery
+   cd password_manager
+   source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
    celery -A password_manager worker -l info
    
    # Terminal 4: WebSocket
+   cd password_manager
+   source venv/bin/activate  # Windows (cmd): call venv\Scripts\activate.bat
    daphne -p 8001 password_manager.asgi:application
    ```
 
 2. **Train ML Models** (optional):
    ```bash
-   # Windows
-   scripts\setup_ml_training.bat
+   # Windows (cmd)
+   call password_manager\venv\Scripts\activate.bat && scripts\setup_ml_training.bat
    
    # Linux/Mac
+   source password_manager/venv/bin/activate && \
    ./scripts/setup_ml_training.sh
    ```
 

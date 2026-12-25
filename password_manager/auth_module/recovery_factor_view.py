@@ -30,7 +30,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from auth_module.recovery_throttling import RecoveryThrottle
-from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK
+from auth_module.recovery_models_v2 import VaultWrappedDEK, RecoveryWrappedDEK, stored_auth_hash
 from auth_module.quantum_recovery_models import PasskeyRecoverySetup, RecoveryAuditLog
 from shared.client_ip import get_client_ip
 
@@ -147,15 +147,17 @@ class RecoveryFactorListCreateView(APIView):
         # DRF's default 500 handler — we never echo str(exc) back.
         try:
             with transaction.atomic():
+                # The account first, then the key, as the key replacement does;
+                # setup_recovery takes this lock too, so neither can pass the other.
+                # no_key: see lock_sessions.
+                User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
                 if ftype == RecoveryWrappedDEK.FactorType.SOCIAL_MESH:
                     # Guardians' shares rebuild the seed that opens the active
                     # factor, so replacing it alone would leave them opening
                     # nothing: setup_recovery writes the two together. dek_id
-                    # is no bar here, as a signed-in session can read it. Same
-                    # lock as setup_recovery, so neither can pass the other. A
+                    # is no bar here, as a signed-in session can read it. A
                     # replaceable setup still counts: a key added here, under a
                     # different seed, would look healthy and no share would open it.
-                    User.objects.select_for_update().get(pk=request.user.pk)
                     setup = PasskeyRecoverySetup.objects.filter(user=request.user).first()
                     if setup is not None and (
                             not setup.is_replaceable()
@@ -170,6 +172,13 @@ class RecoveryFactorListCreateView(APIView):
                             },
                             status=409,
                         )
+                # Again, under the lock the key replacement takes: one that
+                # committed since the check above revoked every factor, and this
+                # one would be active for a key that is gone.
+                current = VaultWrappedDEK.objects.select_for_update().filter(
+                    user=request.user).first()
+                if current is None or str(current.dek_id) != str(request.data.get('dek_id')):
+                    return Response({'error': 'dek_id mismatch'}, status=409)
                 if ftype != RecoveryWrappedDEK.FactorType.RECOVERY_KEY:
                     revoke_qs = (
                         RecoveryWrappedDEK.objects
@@ -190,7 +199,7 @@ class RecoveryFactorListCreateView(APIView):
                     dek_id=current.dek_id,
                     blob=blob,
                     factor_meta=meta,
-                    auth_hash=auth_hash,
+                    auth_hash=stored_auth_hash(auth_hash, current),
                 )
         except IntegrityError:
             return Response(

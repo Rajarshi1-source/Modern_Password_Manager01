@@ -18,6 +18,7 @@ import pytest
 from datetime import timedelta
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -245,6 +246,56 @@ class TestTimeLocked:
         r = APIClient().post(self.RELEASE, {'username': user.username}, format='json')
         assert r.status_code == 200
         assert base64.b64decode(r.json()['server_half']) == b'opaque-share-bytes'
+
+    def test_a_page_that_cannot_finish_does_not_use_up_the_share(self, user, db):
+        cache.clear()
+        rec = TimeLockedRecovery.objects.create(
+            user=user, server_half=b'opaque-share-bytes', half_metadata={},
+            release_after=timezone.now() + timedelta(days=1),
+            initiated_at=timezone.now(), is_active=True,
+        )
+        VaultWrappedDEK.objects.create(
+            user=user, blob={**VALID_BLOB, 'v': 'wdek-2'}, retired_keys=[{'v': 'rdek-1'}])
+        body = {'username': user.username}
+        # Before the delay the answer is the usual one, so it tells nobody of the replacement.
+        assert APIClient().post(self.RELEASE, body, format='json').status_code == 403
+        TimeLockedRecovery.objects.filter(pk=rec.pk).update(release_after=timezone.now())
+        assert APIClient().post(self.RELEASE, body, format='json').status_code == 409
+        rec.refresh_from_db()
+        assert rec.is_active and rec.completed_at is None
+        r = APIClient().post(self.RELEASE, {**body, 'reads_retired_keys': True}, format='json')
+        assert r.status_code == 200
+        assert base64.b64decode(r.json()['server_half']) == b'opaque-share-bytes'
+
+    @pytest.mark.parametrize('enrolled,sent,status', [
+        ('new', 'new', 200),
+        ('new', 'old', 409),
+        ('new', None, 409),   # the file is from before files had an id
+        (None, None, 200),    # and so is the enrollment
+        (None, 'old', 409),
+    ])
+    def test_a_file_from_another_enrollment_does_not_use_up_the_share(
+            self, user, db, enrolled, sent, status):
+        cache.clear()
+        rec = TimeLockedRecovery.objects.create(
+            user=user, server_half=b'opaque-share-bytes', is_active=True,
+            half_metadata={'file_id': enrolled} if enrolled else {},
+            release_after=timezone.now() + timedelta(days=1), initiated_at=timezone.now())
+        body = {'username': user.username, 'reads_retired_keys': True, 'file_id': sent}
+        # Before the delay the answer is the usual one, so it tells nobody of the enrollment.
+        assert APIClient().post(self.RELEASE, body, format='json').status_code == 403
+        TimeLockedRecovery.objects.filter(pk=rec.pk).update(release_after=timezone.now())
+        assert APIClient().post(self.RELEASE, body, format='json').status_code == status
+        rec.refresh_from_db()
+        assert rec.is_active is (status == 409)
+
+    def test_asking_for_the_share_leaves_the_tries_for_the_new_password(self, user, db):
+        cache.clear()
+        body = {'username': user.username}
+        codes = [APIClient().post(self.RELEASE, body, format='json').status_code for _ in range(4)]
+        assert codes == [403, 403, 403, 429]
+        r = APIClient().post('/api/auth/vault/wrapped-dek/recover-rotate/', body, format='json')
+        assert r.status_code == 400
 
     def test_canary_ack_cancels_recovery(self, user, db):
         rec = TimeLockedRecovery.objects.create(

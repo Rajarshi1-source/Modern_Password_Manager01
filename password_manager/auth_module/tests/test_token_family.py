@@ -9,12 +9,16 @@ with a single bulk insert.
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 import threading
+import time
+from unittest.mock import patch
 
 from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
+from auth_module.login_verifier import access_token_revoked, revoke_sessions
 from auth_module.token_family import (
     FamilyLimitedTokenObtainPairSerializer,
     aenforce_token_family_limit,
@@ -163,3 +167,108 @@ class TokenFamilyLockTests(TransactionTestCase):
         self.assertEqual(blacklisted, 0)
         self.assertEqual(len(live_ids(self.user)), 3)
         self.assertEqual(BlacklistedToken.objects.count(), 2)
+
+
+class SignInDuringRevocationTests(TransactionTestCase):
+    """A sign-in whose password was checked before a revocation committed."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('racer', 'racer@example.com', 'Racer-Pass-1!')
+
+    def _sign_in(self):
+        """The access token, or None if the sign-in was refused."""
+        serializer = FamilyLimitedTokenObtainPairSerializer(
+            data={'username': 'racer', 'password': 'Racer-Pass-1!'})
+        try:
+            serializer.is_valid(raise_exception=True)
+        except AuthenticationFailed:
+            return None
+        return AccessToken(serializer.validated_data['access'])
+
+    def _reset(self):
+        user = User.objects.get(pk=self.user.pk)
+        user.set_password('Racer-Pass-2!')
+        user.save(update_fields=['password'])
+        revoke_sessions(user)
+
+    def _replace_key(self):
+        revoke_sessions(self.user, same_second=True)
+
+    def _assert_new_session(self, access):
+        self.assertIsNotNone(access)
+        self.assertFalse(access_token_revoked(self.user, access))
+        self.assertEqual(len(live_ids(self.user)), 1)
+
+    def test_the_old_password_gets_no_session_after_a_reset(self):
+        """The reset commits while the sign-in waits for the account lock."""
+        def reset_first(user_id):
+            with transaction.atomic():
+                self._reset()
+
+        with patch('auth_module.token_family.lock_sessions', side_effect=reset_first):
+            self.assertIsNone(self._sign_in())
+        self.assertEqual(live_ids(self.user), [])
+
+    def test_a_replacement_leaves_a_usable_token(self):
+        """The replacement commits while the sign-in waits for the lock."""
+        def replace_first(user_id):
+            with transaction.atomic():
+                self._replace_key()
+
+        with patch('auth_module.token_family.lock_sessions', side_effect=replace_first):
+            self._assert_new_session(self._sign_in())
+
+    def test_a_revocation_right_after_the_lock_ends_the_access_token(self):
+        """It commits once the lock is released, a second later than the token."""
+        real = FamilyLimitedTokenObtainPairSerializer.get_token
+
+        def then_revoked(user):
+            token = real(user)
+            time.sleep(1.01)
+            with transaction.atomic():
+                revoke_sessions(self.user)
+            return token
+
+        with patch.object(FamilyLimitedTokenObtainPairSerializer, 'get_token',
+                          side_effect=then_revoked):
+            access = self._sign_in()
+        self.assertTrue(access_token_revoked(self.user, access))
+        self.assertEqual(live_ids(self.user), [])
+
+    def _sign_in_while_open(self, change):
+        """Sign in while ``change`` has run but not committed; it commits 0.5 s
+        later. Without the lock the sign-in would finish before that."""
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        applied = threading.Event()
+        may_commit = threading.Event()
+        errors = []
+
+        def revocation():
+            try:
+                with transaction.atomic():
+                    change()
+                    applied.set()
+                    if not may_commit.wait(timeout=10):
+                        raise RuntimeError('the sign-in never started')
+            except Exception as exc:  # noqa: BLE001 - surfaced below
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        other = threading.Thread(target=revocation)
+        other.start()
+        self.assertTrue(applied.wait(timeout=10), errors)
+        timer = threading.Timer(0.5, may_commit.set)
+        timer.start()
+        access = self._sign_in()
+        other.join(timeout=10)
+        self.assertEqual(errors, [])
+        return access
+
+    def test_sign_in_waits_for_a_reset_and_is_refused(self):
+        self.assertIsNone(self._sign_in_while_open(self._reset))
+        self.assertEqual(live_ids(self.user), [])
+
+    def test_sign_in_waits_for_a_replacement_and_works(self):
+        self._assert_new_session(self._sign_in_while_open(self._replace_key))

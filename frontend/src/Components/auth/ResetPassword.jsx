@@ -68,6 +68,14 @@ const ResetPassword = () => {
       <div className="reset-password" data-testid="reset-password-done">
         <h1>Sign-in password reset</h1>
         <p>{doneMessage}</p>
+        {/* Shown to everyone: this page cannot know, and must not reveal, whether support
+            unlocked the account. A recovery after the unlock ends the chance to replace the key. */}
+        <p data-testid="reset-replace-key-first">
+          <strong>Did support just unlock your account after a recovery that was not yours?</strong>
+          {' '}If you remember your previous master password, do not use a recovery factor yet: sign in,
+          open the warning about your vault and replace your vault key first. After a recovery it can no
+          longer be replaced for that warning.
+        </p>
         <p>
           If you have a recovery key or trusted contacts set up, use them now to restore access
           to your saved items. Recovery asks for a master password again: enter the new one.

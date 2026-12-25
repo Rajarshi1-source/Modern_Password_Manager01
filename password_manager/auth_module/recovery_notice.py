@@ -53,7 +53,7 @@ STARTED_EVENTS = {
 COMPLETED_EVENTS = {
     'reset_completed', 'recovery_completed', 'passkey_recovery_completed',
     'guardian_recovery_completed', 'social_recovery_completed',
-    'account_unlocked',
+    'account_unlocked', 'vault_key_replaced',
 }
 # Completions that hand out shares of a secret. They use no factor themselves,
 # but whoever holds the shares can rebuild the seed of a social_mesh factor.
@@ -70,6 +70,7 @@ _DESCRIPTIONS = {
     'social_recovery_started': 'Social recovery was started',
     'social_recovery_completed': 'Your vouchers released your recovery shares',
     'account_unlocked': 'Support unlocked your account; set a new password with "Forgot password"',
+    'vault_key_replaced': 'Your vault key was replaced and your recovery factors were removed',
 }
 
 
@@ -78,6 +79,11 @@ def _token_hash(token):
 
 
 def _cancel_effect(event):
+    if event == 'vault_key_replaced':
+        return ('it ends every session and locks the account until you restore '
+                'access through support. Support cannot undo the replacement: '
+                'the vault then opens only with the master password it was '
+                'replaced with')
     if event in COMPLETED_EVENTS:
         return ('it ends every session and locks the account until you '
                 'restore access through support')
@@ -85,19 +91,34 @@ def _cancel_effect(event):
 
 
 def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
-                  recovery_factor_id=None):
+                  recovery_factor_id=None, occurred_at=None):
     """Record the notice and email the cancel link. Returns the notice, with
     the link on ``notice.cancel_link`` (not stored) for a caller that puts it
-    in an email of its own (``send_email=False``)."""
+    in an email of its own (``send_email=False``).
+
+    ``occurred_at`` is when the event happened, for a notice written later. If
+    support has unlocked the account since, the link is spent from the start:
+    the unlock ended every older link, and this one is older too."""
     from .models import RecoveryNotice
+    from .quantum_recovery_models import RecoveryAuditLog
 
     token = secrets.token_urlsafe(32)
-    now = timezone.now()
-    notice = RecoveryNotice.objects.create(
-        user=user, event=event, created_at=now, cancel_until=now + CANCEL_WINDOW,
-        cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
-        user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
-    )
+    # Under the account lock support's unlock takes before it ends the older
+    # links: an unlock either committed first (and is seen here) or comes after
+    # and ends this link too. Released before the email is sent.
+    with transaction.atomic():
+        if occurred_at is not None:
+            from .login_verifier import lock_sessions
+            lock_sessions(user.pk)
+        now = timezone.now()
+        superseded = occurred_at is not None and RecoveryAuditLog.objects.filter(
+            user=user, event_type='account_unlocked', timestamp__gt=occurred_at).exists()
+        notice = RecoveryNotice.objects.create(
+            user=user, event=event, created_at=now,
+            cancel_until=now if superseded else now + CANCEL_WINDOW,
+            cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
+            user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
+        )
     link = f"{settings.FRONTEND_URL.rstrip('/')}/recovery/cancel?notice={token}"
     notice.cancel_link = link
     if not send_email:
@@ -110,6 +131,11 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
         f"If this was NOT you, open this link within {hours} hours: {link}\n"
         f"Following it, {_cancel_effect(event)}."
     )
+    if superseded:
+        body = (
+            f"{_DESCRIPTIONS[event]} on your account before support restored it.\n\n"
+            "If this was NOT you, contact support."
+        )
     if event == 'account_unlocked':
         body += ('\n\nWhoever caused the lock may have read your vault. After you sign in, '
                  'enroll a new recovery factor and change the passwords stored in it.')
@@ -137,20 +163,23 @@ def notify(user, event, request=None, recovery_factor_id=None):
         from shared.client_ip import get_client_ip
         ip = get_client_ip(request)
         ua = request.META.get('HTTP_USER_AGENT', '')
+    # A header, not an argument: during a rollout a worker from before it ignores a
+    # header, but refuses an argument it does not know, and the notice would be lost.
+    headers = {'occurred_at': timezone.now().isoformat()}
     transaction.on_commit(lambda: dispatch(send_recovery_notice, user.pk, event, ip, ua,
-                                           recovery_factor_id))
+                                           recovery_factor_id, headers=headers))
 
 
-def _run_task(task, args):
+def _run_task(task, args, headers):
     try:
-        task.apply(args=args)
+        task.apply(args=args, headers=headers)
     except Exception:
         logger.exception('Recovery notice %s failed', task.name)
     finally:
         connections.close_all()
 
 
-def dispatch(task, *args):
+def dispatch(task, *args, headers=None):
     """Queue ``task``; if the broker is down, run it in this process.
 
     Runs after the recovery or reset has committed, so a failure here must
@@ -164,11 +193,14 @@ def dispatch(task, *args):
     (a shutdown refuses new work), for a caller whose answer promises it runs.
     """
     try:
-        task.delay(*args)
+        if headers:
+            task.apply_async(args=args, headers=headers)
+        else:
+            task.delay(*args)
     except Exception:
         logger.exception('Could not queue %s; running it in-process', task.name)
         try:
-            _fallback_pool.submit(_run_task, task, args)
+            _fallback_pool.submit(_run_task, task, args, headers)
         except Exception:
             logger.exception('Recovery notice %s failed', task.name)
             return False
@@ -219,25 +251,81 @@ def _void_started_recovery(user):
 
 def _lock_period(user):
     """For the account's lock: the factors vault recoveries used while its
-    notice was open, and when the first recovery or reset of that period began.
+    notice was open, with any social_mesh factor whose shares a late notice reports,
+    and when the first recovery or reset of that period began.
     (None, None) if a notice's cancel did not lock it."""
+    from django.db.models import F, Q
+
     from .models import RecoveryNotice
 
     locked = RecoveryNotice.objects.filter(user=user, locked_account=True).order_by('created_at').first()
     if locked is None:
         return None, None
+    opened = locked.created_at - CANCEL_WINDOW
     period = RecoveryNotice.objects.filter(
-        user=user, event__in=COMPLETED_EVENTS, created_at__gte=locked.created_at - CANCEL_WINDOW,
+        user=user, event__in=COMPLETED_EVENTS, created_at__gte=opened,
     )
-    first = period.order_by('created_at').values_list('created_at', flat=True).first()
-    return period.exclude(recovery_factor=None).values('recovery_factor'), first - NOTICE_LAG
+    # Not a notice written after the unlock that superseded it (create_notice spends
+    # its link at once): its event is older than its date, and that unlock settled it.
+    # A factor it says a recovery used, or shares it says were released, still count below.
+    current = period.filter(cancel_until__gt=F('created_at'))
+
+    def reported(event, happened):
+        # In the period: first told of, or disputed. A task can run twice, and the second
+        # notice alone says nothing new: the owner had the first one's whole window. Not
+        # if the first one's email was not sent: then this is the first they heard of it.
+        told = RecoveryNotice.objects.filter(
+            user=user, event=event, created_at__gte=happened, cancel_until__gt=F('created_at'))
+        recent = told.filter(created_at__gte=opened)
+        return recent.exists() and (
+            not told.filter(created_at__lt=opened, email_sent=True).exists()
+            or recent.filter(cancelled_at__isnull=False).exists())
+
+    from .quantum_recovery_models import RecoveryAuditLog
+    from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
+    unlocked = RecoveryAuditLog.objects.filter(
+        user=user, event_type='account_unlocked',
+    ).order_by('-timestamp').values_list('timestamp', flat=True).first()
+    replaced = VaultWrappedDEK.objects.filter(user=user).values_list(
+        'key_replaced_at', flat=True).first()
+    unlock_reported = unlocked is not None and reported('account_unlocked', unlocked)
+    swap_reported = replaced is not None and reported('vault_key_replaced', replaced)
+    # Nor does that second notice begin the period. (The lock's own notice was
+    # disputed, so it always stays, and there is a first.)
+    if unlocked is not None and not unlock_reported:
+        current = current.exclude(event='account_unlocked', created_at__gte=unlocked)
+    if replaced is not None and not swap_reported:
+        current = current.exclude(event='vault_key_replaced', created_at__gte=replaced)
+    since = current.order_by('created_at').values_list('created_at', flat=True).first() - NOTICE_LAG
+    # Support's unlock records its own time too (its audit entry, written with it).
+    # If that unlock is in the period, whoever got it may have replaced the key and
+    # enrolled a factor long before its notice was written, however late that was.
+    if unlock_reported:
+        since = min(since, unlocked)
+    # A key replacement records its own time: whoever made it may have enrolled a
+    # factor before its notice was written (beyond NOTICE_LAG), or with no notice
+    # written at all. So the key's row decides, and the notice only adds a swap
+    # from before the period that was reported in it.
+    if replaced is not None and replaced < since and (replaced >= opened or swap_reported):
+        since = replaced
+    held = Q(pk__in=period.exclude(recovery_factor=None).values('recovery_factor'))
+    # Shares a superseded notice reports went out before an unlock, so they cannot
+    # rebuild the seed of a social_mesh factor enrolled after the last one.
+    if unlocked is not None and period.filter(
+            event__in=SHARES_RELEASED_EVENTS, cancel_until__lte=F('created_at')).exists():
+        held |= Q(factor_type=RecoveryWrappedDEK.FactorType.SOCIAL_MESH, created_at__lt=unlocked)
+    return RecoveryWrappedDEK.objects.filter(held, user=user).values('pk'), since
 
 
 def _shares_released_since(user, since):
+    """Not from a superseded notice: ``_lock_period`` counts the factor those shares fit."""
+    from django.db.models import F
+
     from .models import RecoveryNotice
 
     return RecoveryNotice.objects.filter(
         user=user, event__in=SHARES_RELEASED_EVENTS, created_at__gte=since,
+        cancel_until__gt=F('created_at'),
     ).exists()
 
 
@@ -342,15 +430,23 @@ def _settle_time_locked_rows(user, since, restored):
 
 
 def leaves_no_recovery_factor(user):
-    """True if revoking ``factors_to_revoke`` leaves no way back into the vault:
-    the server cannot open it, so only an active factor can."""
-    from .recovery_models_v2 import RecoveryWrappedDEK
+    """True if the unlock would leave no way back into the vault but the master
+    password: the server cannot open it, so only an active factor can. That is
+    so if ``factors_to_revoke`` are the last ones, or if a key replacement removed
+    them all. Read from the key's row, not from any notice: a notice may be
+    written well after the replacement it reports, or never."""
+    from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
 
     revoke = factors_to_revoke(user)
     others = RecoveryWrappedDEK.objects.filter(
         user=user, status=RecoveryWrappedDEK.Status.ACTIVE,
     ).exclude(pk__in=revoke.values('pk'))
-    return revoke.exists() and not others.exists() and not factors_to_restore(user)
+    if others.exists() or factors_to_restore(user):
+        return False
+    # Whenever it was: with no active factor left, the master password is
+    # the only way in, however long ago the replacement removed the rest.
+    return (revoke.exists()
+            or VaultWrappedDEK.objects.filter(user=user, key_replaced_at__isnull=False).exists())
 
 
 def unlock_locked_account(user, operator, reason):
@@ -367,12 +463,15 @@ def unlock_locked_account(user, operator, reason):
     again if support was deceived, and the app warns that the vault may have been
     read until the owner acknowledges it (``unacknowledged_exposure``).
     """
-    from .login_verifier import revoke_sessions
+    from .login_verifier import lock_sessions, revoke_sessions
     from .models import RecoveryNotice, UserPasskey
     from .passkey_primary_recovery_models import PasskeyRecoveryBackup
     from .quantum_recovery_models import RecoveryAuditLog
     from .recovery_models_v2 import RecoveryWrappedDEK
 
+    # Before anything is read: a deferred notice writes its link under this
+    # lock (create_notice), so it is either ended below or sees this unlock.
+    lock_sessions(user.pk)
     # Worked out first: it depends on the notices changed below.
     revoked = list(factors_to_revoke(user).values_list('pk', flat=True))
     restored = factors_to_restore(user)
@@ -422,20 +521,93 @@ def unacknowledged_exposure(user):
     """When support last unlocked the account, if the owner has not said they
     have dealt with what follows from it. Whoever caused the lock may have read
     the vault, and the server cannot tell or undo that: it can only keep saying
-    so until the owner has changed the stored passwords. Holds no vault data."""
+    so until the owner has changed the stored passwords. Holds no vault data.
+
+    Read from the unlock's audit entry, written in the unlock's own transaction,
+    not from its notice, which a worker writes later: a notice that never comes,
+    or comes twice, must neither hide the warning nor open it again (it also
+    gates the one key replacement an unlock allows)."""
     from .models import RecoveryNotice
+    from .quantum_recovery_models import RecoveryAuditLog
 
-    return RecoveryNotice.objects.filter(
-        user=user, event='account_unlocked', exposure_acknowledged_at__isnull=True,
-    ).values_list('created_at', flat=True).first()
+    unlocked_at = RecoveryAuditLog.objects.filter(
+        user=user, event_type='account_unlocked',
+    ).order_by('-timestamp').values_list('timestamp', flat=True).first()
+    if unlocked_at is None:
+        return None
+    acknowledged = RecoveryNotice.objects.filter(
+        user=user, event='account_unlocked', created_at__gte=unlocked_at,
+        exposure_acknowledged_at__isnull=False,
+    ).exists()
+    return None if acknowledged else unlocked_at
 
 
-def acknowledge_exposure(user):
+def parse_exposed_since(value):
+    """The ``vault_exposed_since`` a client sends back, or None if it is not
+    a date (``parse_datetime`` raises on a well-formed impossible one)."""
+    from django.utils.dateparse import parse_datetime
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_datetime(value)
+    except ValueError:
+        return None
+
+
+def recovered_since(user, when):
+    """True if a recovery factor set a new master password after ``when``.
+    Whoever did that holds the account's credentials now, and must not inherit
+    the key replacement an earlier support unlock allowed the owner. An email
+    reset does not count: it is how the owner gets back in after the unlock."""
+    from .quantum_recovery_models import RecoveryAuditLog
+    return RecoveryAuditLog.objects.filter(
+        user=user, event_type='setup_updated', event_data__action='recovery_rotation',
+        timestamp__gt=when,
+    ).exists()
+
+
+@transaction.atomic
+def acknowledge_exposure(user, seen=None, check=None):
+    """Acknowledge the open exposure; returns 'done', 'stale' or 'refused'.
+
+    ``seen`` is the ``vault_exposed_since`` the owner was shown; if a newer
+    support unlock has replaced it, nothing is acknowledged ('stale'), so an
+    acknowledgement meant for one unlock never covers the next. While the key
+    has not been replaced since the unlock, acknowledging also ends the chance
+    to replace it, so ``check(user)`` (the master-password proof the
+    replacement itself needs) must pass, or nothing changes ('refused').
+    Runs under the account lock the unlock takes, so neither can pass the
+    other between the read and the write."""
+    from django.contrib.auth import get_user_model
+
+    from .login_verifier import lock_sessions
     from .models import RecoveryNotice
+    from .recovery_models_v2 import VaultWrappedDEK
 
-    RecoveryNotice.objects.filter(
-        user=user, event='account_unlocked', exposure_acknowledged_at__isnull=True,
-    ).update(exposure_acknowledged_at=timezone.now())
+    lock_sessions(user.pk)
+    unlocked_at = unacknowledged_exposure(user)
+    if unlocked_at is None:
+        return 'done'
+    if seen is not None and seen != unlocked_at:
+        return 'stale'
+    if check is not None and not VaultWrappedDEK.objects.filter(
+            user=user, key_replaced_at__gte=unlocked_at).exists():
+        if not check(get_user_model().objects.get(pk=user.pk)):
+            return 'refused'
+    now = timezone.now()
+    if not RecoveryNotice.objects.filter(
+            user=user, event='account_unlocked', created_at__gte=unlocked_at,
+    ).update(exposure_acknowledged_at=now):
+        # The unlock's notice was never written: record the unlock here, with
+        # the acknowledgement and no live link. Dated when the unlock happened:
+        # dated today it would put an old unlock in a later lock's period, which
+        # costs the owner the factors enrolled since (_lock_period).
+        RecoveryNotice.objects.create(
+            user=user, event='account_unlocked', created_at=unlocked_at, cancel_until=now,
+            cancel_token_hash=_token_hash(secrets.token_urlsafe(32)),
+            exposure_acknowledged_at=now,
+        )
+    return 'done'
 
 
 def _lock_account(user):
@@ -453,6 +625,15 @@ def cancel_from_notice(token):
 
     if not isinstance(token, str) or not token.isascii() or not 20 <= len(token) <= 128:
         return False
+    # The account first, then the notice, as every other path that takes both
+    # (acknowledge_exposure, the unlock) does: one joined lock could take them
+    # in the other order and deadlock with those.
+    owner = RecoveryNotice.objects.filter(cancel_token_hash=_token_hash(token)).values_list(
+        'user_id', flat=True).first()
+    if owner is None:
+        return False
+    from .login_verifier import lock_sessions
+    lock_sessions(owner)
     notice = RecoveryNotice.objects.select_for_update().select_related('user').filter(
         cancel_token_hash=_token_hash(token)).first()
     now = timezone.now()

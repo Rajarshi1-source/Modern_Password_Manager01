@@ -5,6 +5,11 @@ Bandit, Safety, pip-audit, Syft, Cosign, Codacy, Snyk, StackHawk**. This
 document lists the *supplemental* tools we've added and the ones we are
 deliberately *not* adding yet (with the cost and trigger).
 
+Safety is no longer in the Python requirements: it needs `filelock<4`, and they need
+`filelock>=4.3.0`. pip does not remove it on an upgrade, so run `pip uninstall -y safety`
+in an existing environment before installing the requirements. To run it locally, see
+"Dependency Scanner Errors" in `documentation/PERFORMANCE_MONITORING_COMPLETE.md`.
+
 ## Now in CI
 
 | Tool | Layer | Where |
@@ -15,7 +20,7 @@ deliberately *not* adding yet (with the cost and trigger).
 | Bandit | SAST (Python) | `.github/workflows/ci.yml` → `backend-test` |
 | CodeQL (advanced setup) | SAST | `.github/workflows/codeql.yml` (push/PR to `main`/`develop`, weekly, manual dispatch) |
 | Playwright E2E | E2E / functional | `.github/workflows/e2e.yml` (PR on `frontend/**` or `password_manager/**`, nightly, manual dispatch) — non-blocking |
-| Dependency compatibility | Supply-chain / compat | `.github/workflows/dependency-compat.yml` + `.github/scripts/dependency_smoke.py` (PR on requirements files, weekly, manual dispatch) — `requirements.txt` leg blocks, the rest advisory |
+| Dependency compatibility | Supply-chain / compat | `.github/workflows/dependency-compat.yml` + `.github/scripts/dependency_smoke.py` (PR on requirements files, weekly, manual dispatch) + `.github/scripts/check_requirement_files.py` — every leg blocks |
 | OpenSSF Scorecard | Supply-chain posture | `.github/workflows/scorecard.yml` (push to `main`, weekly, manual dispatch) |
 | `step-security/harden-runner` (audit mode) | Runner egress visibility | First step of `codeql.yml`, `security-multi-scanner.yml`, `ci-sbom.yml`, the `nuclei` job in `sast-dast.yml`, `scorecard.yml`, `e2e.yml`, `load-test.yml` |
 | k6 | Load/performance smoke | `.github/workflows/load-test.yml` (`workflow_dispatch` + weekly) — non-blocking |
@@ -93,14 +98,16 @@ The `cryptography` 48 -> 50 bump showed why that is fragile: it needed
 `pyOpenSSL` 26.3+ and `fido2` 2.2+ as companions (each caps `cryptography` below
 the new major), the lock files still pinned the old pair, and Twisted turned
 out to still call an API pyOpenSSL had removed. `dependency-compat.yml` runs
-two checks so none of that depends on someone remembering:
+three checks so none of that depends on someone remembering:
 
 1. **Resolve** — `pip install --dry-run` (nothing installed) over the sets that
    matter: `requirements.txt` (what the test suites install), `requirements-core.txt`
    + `requirements-ml.txt` **together** (what `docker/backend/Dockerfile` ships;
    the Dockerfile installs the ML layer with `|| echo "::warning ...skipped"`, so a
    conflict there would otherwise ship an image without its ML dependencies,
-   flagged only by a build-log warning), and both lock files. A conflict fails in about a minute.
+   flagged only by a build-log warning), `requirements-prod.txt` under
+   `requirements-constraints.txt` (what `security.yml` installs), and both lock
+   files. A conflict fails in about a minute.
 2. **Smoke** — `.github/scripts/dependency_smoke.py` runs the crypto/TLS stack
    at the *resolved* versions: primitives cross-checked against `hashlib` /
    `pycryptodome` / RFC vectors (stored data must still decrypt), a real TLS
@@ -108,10 +115,20 @@ two checks so none of that depends on someone remembering:
    form `daphne -e ssl:...` uses), Scrapy's pyOpenSSL context, JOSE/JWT, WebAuthn
    COSE and NTLM. Resolution compares version metadata only; this catches a
    release removing an API another package still calls.
+3. **Agree** — `.github/scripts/check_requirement_files.py` compares the files
+   with each other: an exact pin that another file's floor or cap refuses, such
+   as a lock file left behind when a security floor went up. It only reads the
+   files, so run it before pushing:
+   `python .github/scripts/check_requirement_files.py` (it needs the `packaging`
+   package: `pip install packaging`). Accepted disagreements
+   are listed in the script with their reason, and one that no longer applies
+   fails the check.
 
 `dependabot.yml` groups `cryptography`, `pyopenssl`, `fido2` and `pyjwt` into a
 single `crypto-stack` PR so coupled bumps arrive together instead of as separate
-PRs that each fail to resolve.
+PRs that each fail to resolve. `huggingface-stack` (transformers, tokenizers,
+huggingface-hub and what they pull in) and `torch-stack` (torch, torchvision,
+torchaudio) do the same.
 
 **What this does not do, and the risks of relying on it**
 
@@ -128,18 +145,9 @@ PRs that each fail to resolve.
   upgrades (and security fixes) until the bound is noticed. Bound a package only
   where a specific incompatibility is documented, as the `cryptography` block in
   `requirements.txt` does.
-- The shipped-image and lock-file legs are **advisory** (`advisory: true` in the
-  matrix, reported as warnings) because they have never been resolved in CI;
-  nobody has resolved core + ml jointly before, and the lock files were never
-  installed anywhere. Flip `advisory` to `false` once a leg has been green for a
-  few weeks. Only the `requirements.txt` leg blocks from day one, because that
-  exact file already resolves in CI on every run.
-  The lock legs resolve a copy without `liboqs-python` (it is built from git in the
-  image and not installable from PyPI at the pinned version); the drop is logged.
-  Their first run found real inconsistencies in the lock files (non-existent
-  `types-requests`, a `torchvision` pinned to a different `torch`, `grpcio` /
-  `hpack` / `typer` below what their companions require, a `cffi` below what
-  `cryptography` 50 needs); those were corrected in the same change.
+- Every leg blocks. The shipped-image and lock-file legs were advisory until
+  PR #604, after 8 green weekly runs in a row. Give a new leg `advisory: true`
+  until it has a few green weeks of its own.
 - `pip install --dry-run` can build an sdist's metadata, i.e. run package build
   code, like every existing `pip install` step. The job has `contents: read`, no
   secrets and Harden-Runner in audit mode.

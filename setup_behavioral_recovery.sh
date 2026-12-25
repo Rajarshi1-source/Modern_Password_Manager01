@@ -18,6 +18,11 @@ NC='\033[0m' # No Color
 # Step 1: Backend Dependencies
 echo -e "${BLUE}[1/6] Installing backend dependencies...${NC}"
 cd password_manager
+# An older environment may hold Safety, which needs filelock<4
+if ! pip --require-virtualenv uninstall -y safety; then
+    echo "Activate the application's virtual environment, then run this again"
+    exit 1
+fi
 pip install -r requirements.txt
 
 if [ $? -eq 0 ]; then
