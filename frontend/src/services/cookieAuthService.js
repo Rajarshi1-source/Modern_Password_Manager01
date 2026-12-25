@@ -60,9 +60,10 @@ export class SessionChangedError extends Error {}
 // Otherwise a late refresh could overwrite the cookie of a newer sign-in, and of two
 // tabs refreshing together the second would be refused. Browsers offer the lock on
 // HTTPS and localhost only; elsewhere requests run as they come.
-const withCookieLock = (run) => (
+// `signal` ends the wait for it.
+const withCookieLock = (run, signal) => (
   typeof navigator !== 'undefined' && navigator.locks?.request
-    ? navigator.locks.request('auth-refresh-cookie', run)
+    ? navigator.locks.request('auth-refresh-cookie', signal ? { signal } : {}, run)
     : run()
 );
 
@@ -123,6 +124,11 @@ export async function loginWithCookie({ username, password, legacy_password }) {
 export async function refreshAccessTokenViaCookie() {
   const signal = sessionSignal();
   const userId = userIdOf(authHeader().Authorization);
+  // Stops the refresh when the session ends or time is up, waiting for the lock included.
+  const stop = new AbortController();
+  const end = () => stop.abort();
+  signal.addEventListener('abort', end);
+  const timer = setTimeout(end, TIMEOUT_MS);
   try {
     const resp = await withCookieLock(() => axios.post(
       COOKIE_REFRESH_URL,
@@ -130,13 +136,12 @@ export async function refreshAccessTokenViaCookie() {
       {
         withCredentials: true,
         headers: _commonHeaders,
-        timeout: TIMEOUT_MS,
-        signal,
+        signal: stop.signal,
         // Don't let an interceptor recursively trigger a refresh on
         // the refresh call itself. Callers that wire up an axios
         // interceptor should skip `config.url === COOKIE_REFRESH_URL`.
       },
-    ));
+    ), stop.signal);
     if (signal.aborted) throw new SessionChangedError();
     const { access } = resp.data || {};
     // This tab shows, and holds the vault key of, the account it signed in to.
@@ -158,6 +163,9 @@ export async function refreshAccessTokenViaCookie() {
     // Network errors / 5xx bubble — these aren't an
     // "unauthenticated" signal, the caller may want to retry.
     throw err;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', end);
   }
 }
 

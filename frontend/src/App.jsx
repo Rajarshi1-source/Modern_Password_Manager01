@@ -1881,23 +1881,9 @@ function App() {
       // Clear error tracker user context
       errorTracker.clearUserContext();
 
-      // Use JWT logout from useAuth hook
-      await authLogout();
-
-      // The only way back to `handleLogin` in this tab is through here, so
-      // this is also where a stale `vaultV3Degraded` flag from an earlier
-      // account needs to stop applying to whoever logs in next -- otherwise
-      // the NEXT account to sign in on this tab could see a desync toast
-      // that was never true for them (e.g. a shared device, or a fresh
-      // never-enrolled account that takes the NOT_ENROLLED migration path
-      // below rather than the raw-success reset above). The next
-      // `handleLogin` re-derives the real state fresh regardless, so
-      // clearing it here optimistically is safe even if the same problem
-      // recurs for the same account.
-      setVaultV3Degraded(false);
-
       // Drop the in-memory vault encryption key so it cannot be reused after
       // logout and so a subsequent login for a different user starts clean.
+      // Before the request below, which can be slow or wait for another tab's.
       sessionVaultCrypto.clearSessionKey();
       // Same for the v3 wrapped-DEK session (Unit 15). The try/catch
       // is defensive — clearSessionKey is a newer API surface than
@@ -1913,6 +1899,21 @@ function App() {
           clearErr,
         );
       }
+
+      // Use JWT logout from useAuth hook
+      await authLogout();
+
+      // The only way back to `handleLogin` in this tab is through here, so
+      // this is also where a stale `vaultV3Degraded` flag from an earlier
+      // account needs to stop applying to whoever logs in next -- otherwise
+      // the NEXT account to sign in on this tab could see a desync toast
+      // that was never true for them (e.g. a shared device, or a fresh
+      // never-enrolled account that takes the NOT_ENROLLED migration path
+      // below rather than the raw-success reset above). The next
+      // `handleLogin` re-derives the real state fresh regardless, so
+      // clearing it here optimistically is safe even if the same problem
+      // recurs for the same account.
+      setVaultV3Degraded(false);
 
       // Vault items are cleared by VaultContext when auth drops (it owns the
       // canonical list now), so there is nothing to clear here.
