@@ -150,6 +150,7 @@ const refreshAccessToken = async () => {
   // to log in once via the cookie path) — but for the lifetime
   // of an existing legacy session it keeps refresh working.
   if (USE_COOKIE_AUTH) {
+    const isCookieSession = Boolean(getInMemoryAccessToken());
     try {
       const access = await refreshAccessTokenViaCookie();
       if (access) return access;
@@ -159,6 +160,9 @@ const refreshAccessToken = async () => {
       if (err instanceof SessionChangedError) throw err;
       /* otherwise fall through to legacy */
     }
+    // A cookie sign-in clears localStorage, so a token there now is from a
+    // later sign-in in another tab, perhaps to another account.
+    if (isCookieSession) throw new Error('Cookie session could not be refreshed');
     // No cookie path succeeded. The legacy refresh-token may still
     // be in localStorage from a pre-flag session — try it.
   }
@@ -613,29 +617,6 @@ export const AuthProvider = ({ children }) => {
   }, []);
   
   /**
-   * Forget the session in this tab, without telling the server
-   */
-  const endLocalSession = useCallback(() => {
-    // ALWAYS clear localStorage — including in cookie mode. A user
-    // who authenticated via the legacy-fallback path during the
-    // migration window has accessToken/refreshToken/user sitting
-    // in localStorage; if we skip clearAll() in cookie mode the
-    // next reload's bootstrap fall-through path picks them up and
-    // silently logs them back in. Codex P2 #2 on PR #246
-    // follow-up caught this — logout must be the same idempotent
-    // "wipe ALL credential surfaces" in both modes.
-    storage.clearAll();
-    // Clear any default Authorization header that OAuth flows may have set;
-    // leaving it behind would cause the next request to carry a stale token
-    // that is no longer in storage.
-    if (axios.defaults?.headers?.common) {
-      delete axios.defaults.headers.common['Authorization'];
-    }
-    setUser(null);
-    setIsAuthenticated(false);
-  }, []);
-
-  /**
    * Logout and clear tokens
    */
   const logout = useCallback(async () => {
@@ -664,9 +645,26 @@ export const AuthProvider = ({ children }) => {
       console.error('Logout error:', error);
     } finally {
       // Local cleanup runs regardless of API call success.
-      endLocalSession();
+      //
+      // ALWAYS clear localStorage — including in cookie mode. A user
+      // who authenticated via the legacy-fallback path during the
+      // migration window has accessToken/refreshToken/user sitting
+      // in localStorage; if we skip clearAll() in cookie mode the
+      // next reload's bootstrap fall-through path picks them up and
+      // silently logs them back in. Codex P2 #2 on PR #246
+      // follow-up caught this — logout must be the same idempotent
+      // "wipe ALL credential surfaces" in both modes.
+      storage.clearAll();
+      // Clear any default Authorization header that OAuth flows may have set;
+      // leaving it behind would cause the next request to carry a stale token
+      // that is no longer in storage.
+      if (axios.defaults?.headers?.common) {
+        delete axios.defaults.headers.common['Authorization'];
+      }
+      setUser(null);
+      setIsAuthenticated(false);
     }
-  }, [endLocalSession]);
+  }, []);
   
   /**
    * Manually refresh access token
@@ -678,11 +676,18 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       console.error('Token refresh failed:', error);
       // The session stored now is another one: not this refresh's to end.
-      // Nor is the cookie: another tab may have signed in to another account.
-      if (!(error instanceof SessionChangedError)) endLocalSession();
+      if (!(error instanceof SessionChangedError)) {
+        // Only this tab, as in the interceptor: the cookie and, in cookie mode,
+        // localStorage may hold another tab's session by now.
+        if (USE_COOKIE_AUTH) clearAccessToken();
+        else storage.clearAll();
+        delete axios.defaults?.headers?.common?.['Authorization'];
+        setUser(null);
+        setIsAuthenticated(false);
+      }
       throw error;
     }
-  }, [endLocalSession]);
+  }, []);
   
   /**
    * Update user profile in state and (legacy mode) storage.
