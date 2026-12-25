@@ -12,18 +12,18 @@ djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 fido2>=2.2.1,<3  # passkey_views uses the 2.x register_*/authenticate_* API
 # asgiref>=3.9.1 required by channels-redis 4.3.0 (Django 5.1 allows <4,>=3.8.1)
-asgiref==3.9.1
+asgiref==3.12.1
 
 # Django Extensions & Tools
 django-extensions==4.1
 django-cors-headers==4.9.0
 django-storages==1.14.6
 django-timezone-field==7.2.2
-drf-yasg==1.21.15
+drf-yasg==1.21.18
 
 # Authentication & OAuth 2.0 / OpenID Connect
-django-allauth==65.14.1
-dj-rest-auth==7.0.1
+django-allauth==65.19.7
+dj-rest-auth==7.2.0
 python3-openid==3.2.0
 oauthlib==4.0.1
 requests-oauthlib==2.0.0
@@ -50,33 +50,33 @@ argon2-cffi==21.3.0
 argon2-cffi-bindings==25.1.0
 pyOpenSSL>=26.3.0
 pycryptodome>=3.20.0
-pyotp==2.10.0
+pyotp==2.12.5
 
 # JWT & Tokens
 PyJWT==2.15.1
 
 # Celery & Task Queue
-celery==5.6.3
+celery==5.7.0
 django-celery-beat==2.9.0
 django_celery_results==2.6.0
-amqp==5.3.1
-billiard==4.2.1
-kombu==5.6.2
+amqp==5.4.2
+billiard==4.3.2
+kombu==5.7.0
 vine==5.1.0
 redis==7.0.1
 
 # Database — psycopg3 (async-capable successor to psycopg2)
-psycopg[binary]==3.2.4
+psycopg[binary]==3.3.10
 sqlparse==0.6.1  # CVE-2026-112307 (PHP output filter left $ unescaped)
 
 # HTTP & Networking
-requests==2.33.0
-certifi>=2026.10.19  # PYSEC-2026-4320: fixed in the 2026.10.19 CA bundle
-charset-normalizer==3.4.1
-idna==3.18
-urllib3==2.8.0
+requests==2.34.2
+certifi>=2026.11.20  # PYSEC-2026-4320: fixed in the 2026.10.19 CA bundle
+charset-normalizer==3.5.3
+idna==3.22
+urllib3==2.8.1
 dnspython==2.9.2  # CVE-2026-114605, CVE-2026-128089
-httpx>=0.27.0
+httpx>=0.29.0
 
 # Tor transport for Dark Protocol anonymous vault access.
 #   stem     — reads live Tor state over the control port (bootstrap, circuits,
@@ -87,15 +87,15 @@ stem==1.8.2
 PySocks==1.7.1
 
 # AWS & Cloud Storage
-boto3>=1.34.0
-botocore>=1.34.0
-s3transfer>=0.16.1
-jmespath==1.0.1
+boto3>=1.45.3
+botocore>=1.45.3
+s3transfer>=0.19.4
+jmespath==1.1.0
 google-cloud-storage==2.5.0
 
 # Firebase & Push Notifications
 firebase-admin==5.3.0
-django-push-notifications==3.0.0
+django-push-notifications==3.3.0
 pyfcm==1.5.4
 
 # Django Channels & WebSockets
@@ -109,39 +109,39 @@ django-ipware==4.0.2
 user-agents==2.2.0
 
 # CLI & Utilities
-click==8.5.0  # huggingface-hub 2.x (transformers>=5.25.0, requirements-ml.txt) needs click>=8.4.2; matches requirements-lock.txt
+click==8.5.1  # huggingface-hub 2.x (transformers>=5.25.0, requirements-ml.txt) needs click>=8.4.2; matches requirements-lock.txt
 click-didyoumean==0.3.1
 click-plugins==1.1.1
-click-repl==0.3.0
+click-repl==0.4.1
 colorama==0.4.6
-prompt_toolkit==3.0.51
-wcwidth==0.2.13
+prompt_toolkit==3.0.53
+wcwidth==0.9.6
 
 # Data Processing
 python-dateutil==2.9.0.post0
-python-crontab==3.3.0
+python-crontab==3.4.0
 cron-descriptor==1.4.5
 pytz==2025.2
-tzdata==2026.5
-tzlocal==5.3.1
+tzdata==2026.6
+tzlocal==5.4.5
 
 # XML & Serialization
 defusedxml==0.7.1
-MarkupSafe==3.0.2
-PyYAML==6.0.2
+MarkupSafe==3.0.4
+PyYAML==6.0.5
 inflection==0.5.1
-uritemplate==4.1.1
+uritemplate==4.2.0
 packaging==25.0
 
 # Encoding
-cffi>=2.0.0
+cffi>=2.1.1
 pycparser>=2.22
 pyasn1==0.6.5  # GHSA-8ppf-4f7h-5ppj/GHSA-m4p7-r5rc-7g4j/GHSA-hm4w-wwcw-mr6r (CVE-2026-59884/-59885/-59886): quadratic OID/RELATIVE-OID decoding, unbounded BER long-form tag IDs, and REAL-value float conversion could each be driven into excessive CPU/memory by crafted ASN.1 input; all three fixed in 0.6.4; + CVE-2026-119194/-119195/-119196/-119197 (GHSA-fm9c-5rcf-2q5p, GHSA-9m75-vc3g-4x39, GHSA-2qm8-x737-gmw5, GHSA-mm57-4v3p-rchx), fixed in 0.6.5
 rsa==4.9.1
 six==1.17.0
 
 # Environment & Config
-python-dotenv==1.2.2
+python-dotenv==1.2.4
 
 # WSGI/ASGI Server
 Werkzeug==3.1.9  # CVE-2026-102598 (safe_join accepted Windows device names with an empty ADS marker)
@@ -150,18 +150,18 @@ Werkzeug==3.1.9  # CVE-2026-102598 (safe_join accepted Windows device names with
 legacy-cgi>=2.6.4
 
 # SMS & Email
-twilio>=8.0.0
-sendgrid>=6.11.0
+twilio>=9.14.1
+sendgrid>=6.12.5
 authy==2.2.6
 
 # ASGI/WSGI Servers
 gunicorn>=21.2.0,<24
-uvicorn[standard]>=0.24.0
+uvicorn[standard]>=0.54.0
 
 # Static Files & Caching
-whitenoise>=6.6.0,<7
+whitenoise>=6.12.0,<7
 django-redis>=5.4.0,<7
-hiredis>=2.3.2
+hiredis>=3.5.0
 
 # Monitoring & Error Tracking
 sentry-sdk>=1.40.0
@@ -176,30 +176,30 @@ django-defender>=0.9.7,<1.0
 django-health-check>=3.18.0,<4
 
 # Profiling (Development)
-django-silk>=5.0.4,<6
+django-silk>=5.6.0,<6
 
 # Security Auditing (Development/CI)
-pip-audit>=2.6.0
+pip-audit>=2.10.1
 
 # Testing (required in CI/CD)
-pytest>=8.0.0
+pytest>=9.2.0
 # Exact-pinned: see requirements.txt for why (pytest-django 4.13.0 /
 # pytest-asyncio 1.4.0 broke pytest-django's own fixture internals).
-pytest-django==4.11.1
-pytest-asyncio==1.3.0
+pytest-django==4.14.0
+pytest-asyncio==1.5.0
 pytest-cov>=5.0.0
 
 # Optional: MongoDB Support
 pymongo==4.18.3  # CVE-2026-88029/-96747/-96748/-96749, CVE-2026-106435; optional, no code imports it
 aiohttp>=3.14.4  # GHSA-mfx4-hv73-q22v (CVE-2026-69243) WebSocket-upgrade request smuggling, fixed 3.14.2; 3.14.3 adds permessage-deflate / control-frame hardening; + GHSA-2g87-pp6c-29x5 (unbounded memory/CPU), GHSA-5wr8-gcqf-gqf3 (CVE-2026-111064, no initial request/header timeout) and GHSA-494j-54xm-rwp3 (CVE-2026-111063, shared-cookie Secure attribute), fixed in 3.14.4; 3.14.5 is the current patch
-authlib>=1.9.2
+authlib>=1.9.12
 joserfc>=1.7.6  # GHSA-9pg5-8c7x-5hfx (JWS size guard allocation) fixed in 1.7.6; GHSA-jpxq-7h8p-2q76 (unbounded JWE recipients) fixed in 1.7.5. Authlib 1.9.2 allows >=1.6.8, so an existing install could keep a vulnerable release (transitive via authlib)
 filelock>=4.3.0  # fixes CVE-2026-1129xx / -1443xx. `safety` caps it <4, so safety runs only in CI (pipx)
 zipp>=3.23.1
 
 # Blockchain Anchoring
 web3>=7.0.0
-eth-account>=0.13.0
+eth-account>=0.14.0
 
 # Shamir's Secret Sharing
 secretsharing>=0.2.6
@@ -214,18 +214,18 @@ scrapy>=2.17.0  # GHSA-76g3-c3x4-crvx (CVE-2026-84366): S3DownloadHandler sent s
 anthropic>=0.40.0
 
 # Security overrides for transitive dependencies
-anyio>=4.14.2  # GHSA-82r6-8w77-94w6 (CVE-2026-63374, critical): TLSStream encoded host names with IDNA 2003, enabling TLS certificate spoofing; + GHSA-5p39-cfhj-2xmp (CVE-2026-64847) process-pool workers blocking on undrained stderr; both fixed in 4.14.2
+anyio>=4.16.0  # GHSA-82r6-8w77-94w6 (CVE-2026-63374, critical): TLSStream encoded host names with IDNA 2003, enabling TLS certificate spoofing; + GHSA-5p39-cfhj-2xmp (CVE-2026-64847) process-pool workers blocking on undrained stderr; both fixed in 4.14.2
 autobahn>=26.7.1  # GHSA-hxp9-w8x3-p566 (CVE-2026-77528): permessage-deflate bypassed maxMessagePayloadSize after inflation (WebSocket decompression bomb); fixed in 26.7.1 (transitive via daphne)
 cbor2>=5.9.0
 ecdsa>=0.19.2  # Declined-in-part: CVE-2024-23342 (Minerva P-256 timing attack, GHSA-wj6h-64fc-37mp) is an upstream won't-fix — pure-Python scalar multiplication cannot be made constant-time, and the maintainers explicitly do not recommend this library for production signing/ECDH. This project uses `cryptography`/liboqs for its own crypto; ecdsa is only a transitive dependency. 0.19.2 is still the safest available floor: it fixes CVE-2026-33936 (a DER-parsing truncation bug) and adds partial nonce-bit-size hardening against Minerva.
-fsspec>=2026.6.0  # GHSA-27vj-qcqg-25rc (CVE-2026-104851): server-side template injection in ReferenceFileSystem led to RCE; fixed in 2026.6.0 (transitive via huggingface-hub/torch)
+fsspec>=2026.9.0  # GHSA-27vj-qcqg-25rc (CVE-2026-104851): server-side template injection in ReferenceFileSystem led to RCE; fixed in 2026.6.0 (transitive via huggingface-hub/torch)
 h2>=4.4.1  # GHSA-6hr6-w5qg-qmwg (CVE-2026-71554): duplicate Host headers were forwarded unchecked, a request-smuggling primitive when an intermediary downgrades HTTP/2 to HTTP/1.1; fixed in 4.4.1
-httplib2>=0.32.0  # GHSA-j5g9-f88f-gfj3 (CVE-2026-59939): unbounded gzip/deflate response decompression allowed a small payload to expand to gigabytes in memory (decompression bomb); fixed in 0.32.0 with hard/safe/ratio limits
+httplib2>=0.32.1  # GHSA-j5g9-f88f-gfj3 (CVE-2026-59939): unbounded gzip/deflate response decompression allowed a small payload to expand to gigabytes in memory (decompression bomb); fixed in 0.32.0 with hard/safe/ratio limits
 hpack>=4.2.0  # GHSA-8v8h-hg4w-mvq2 (CVE-2026-59980): unbounded variable-integer decoding let malformed HPACK input cause run-away computation; fixed in 4.2.0 (transitive via h2)
-msgpack>=1.2.1  # GHSA-6v7p-g79w-8964 (CVE-2026-57585): reusing an Unpacker after a caught error could trigger an out-of-bounds read/SEGV; fixed in 1.2.1 (still create a new Unpacker after any error other than OutOfData)
+msgpack>=1.2.4  # GHSA-6v7p-g79w-8964 (CVE-2026-57585): reusing an Unpacker after a caught error could trigger an out-of-bounds read/SEGV; fixed in 1.2.1 (still create a new Unpacker after any error other than OutOfData)
 multidict>=6.9.1  # GHSA-54p9-h82j-f925 (CVE-2026-104874): reference leak in CIMultiDict/MultiDict items-view union/subtraction; fixed in 6.9.1 (transitive via aiohttp/yarl)
 nltk>=3.10.4  # GHSA-x99w-6fgc-pmfw (CVE-2026-71513/CVE-2026-79657) fixed in 3.10.3; GHSA-8mgp-746c-j5xp (CVE-2026-81726, PYSEC-2026-3740) model-artifact pathsec bypass, affecting all nltk <=3.10.3, fixed in 3.10.4 (pip-audit on python:3.12-slim, 2026-10-24). No project code imports nltk; it is a floor for the version `safety` pulls in.
-protego>=0.6.2  # GHSA-wjmf-p669-5m5p (CVE-2026-55520): robots.txt Allow/Disallow wildcards compiled to regex could exponentially backtrack, freezing the crawler on a crafted robots.txt; fixed in 0.6.2 (wildcard matching no longer uses regex)
+protego>=0.7.0  # GHSA-wjmf-p669-5m5p (CVE-2026-55520): robots.txt Allow/Disallow wildcards compiled to regex could exponentially backtrack, freezing the crawler on a crafted robots.txt; fixed in 0.6.2 (wildcard matching no longer uses regex)
 soupsieve>=2.8.4  # GHSA-2wc2-fm75-p42x (CVE-2026-49476) unbounded memory from large comma-separated selector lists + GHSA-836r-79rf-4m37 (CVE-2026-49477) catastrophic-backtracking ReDoS on unterminated quoted attribute selectors; both fixed in 2.8.4
 tornado>=6.5.9  # + CVE-2026-82397/GHSA-mpf4-983q-p7j4: urlencoded body parsing omitted max_num_fields, stalling the event loop; fixed in 6.5.8. Prior GHSA-mgf9-4vpg-hj56 / GHSA-3x9g-8vmp-wqvf fixes still apply.; + GHSA-c2m8-h5v5-343r (StaticFileHandler followed symlinks outside the static root) and GHSA-chx6-46f5-w4vp (CurlAsyncHTTPClient had no response-size limit, so a decompression bomb could exhaust memory), both fixed in 6.5.9
 Twisted>=26.10.0  # GHSA-grgv-6hw6-v9g4 (CVE-2026-42304) DNS compression DoS; 26.10.0 fixes CVE-2026-106454, -115774, -115775, -115776, -115778, -115877 (HTTP bare CR/LF smuggling) and -83813 (twisted.names DNS spoofing); PyPI lists no vulnerability for 26.10.0 (2026-11-01) (transitive via daphne)
