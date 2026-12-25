@@ -1,6 +1,0 @@
-# Temporary, for PR #604: it changes more files than CodeRabbit's plan reviews (100),
-# so Markdown is left out. Delete this file before merging.
-inheritance: true  # keep the settings made in the CodeRabbit app
-reviews:
-  path_filters:
-    - "!**/*.md"
