@@ -613,6 +613,29 @@ export const AuthProvider = ({ children }) => {
   }, []);
   
   /**
+   * Forget the session in this tab, without telling the server
+   */
+  const endLocalSession = useCallback(() => {
+    // ALWAYS clear localStorage — including in cookie mode. A user
+    // who authenticated via the legacy-fallback path during the
+    // migration window has accessToken/refreshToken/user sitting
+    // in localStorage; if we skip clearAll() in cookie mode the
+    // next reload's bootstrap fall-through path picks them up and
+    // silently logs them back in. Codex P2 #2 on PR #246
+    // follow-up caught this — logout must be the same idempotent
+    // "wipe ALL credential surfaces" in both modes.
+    storage.clearAll();
+    // Clear any default Authorization header that OAuth flows may have set;
+    // leaving it behind would cause the next request to carry a stale token
+    // that is no longer in storage.
+    if (axios.defaults?.headers?.common) {
+      delete axios.defaults.headers.common['Authorization'];
+    }
+    setUser(null);
+    setIsAuthenticated(false);
+  }, []);
+
+  /**
    * Logout and clear tokens
    */
   const logout = useCallback(async () => {
@@ -641,26 +664,9 @@ export const AuthProvider = ({ children }) => {
       console.error('Logout error:', error);
     } finally {
       // Local cleanup runs regardless of API call success.
-      //
-      // ALWAYS clear localStorage — including in cookie mode. A user
-      // who authenticated via the legacy-fallback path during the
-      // migration window has accessToken/refreshToken/user sitting
-      // in localStorage; if we skip clearAll() in cookie mode the
-      // next reload's bootstrap fall-through path picks them up and
-      // silently logs them back in. Codex P2 #2 on PR #246
-      // follow-up caught this — logout must be the same idempotent
-      // "wipe ALL credential surfaces" in both modes.
-      storage.clearAll();
-      // Clear any default Authorization header that OAuth flows may have set;
-      // leaving it behind would cause the next request to carry a stale token
-      // that is no longer in storage.
-      if (axios.defaults?.headers?.common) {
-        delete axios.defaults.headers.common['Authorization'];
-      }
-      setUser(null);
-      setIsAuthenticated(false);
+      endLocalSession();
     }
-  }, []);
+  }, [endLocalSession]);
   
   /**
    * Manually refresh access token
@@ -672,10 +678,11 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       console.error('Token refresh failed:', error);
       // The session stored now is another one: not this refresh's to end.
-      if (!(error instanceof SessionChangedError)) logout();
+      // Nor is the cookie: another tab may have signed in to another account.
+      if (!(error instanceof SessionChangedError)) endLocalSession();
       throw error;
     }
-  }, [logout]);
+  }, [endLocalSession]);
   
   /**
    * Update user profile in state and (legacy mode) storage.

@@ -7,6 +7,7 @@ from django.contrib.auth import login
 from django.shortcuts import redirect
 from django.http import JsonResponse
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
@@ -289,7 +290,10 @@ def oauth_callback(request):
     
     # Get the user from the session
     if request.user.is_authenticated:
-        tokens = get_tokens_for_user(request.user)
+        try:
+            tokens = get_tokens_for_user(request.user)
+        except AuthenticationFailed:
+            return redirect(f"{frontend_url}/login?error=auth_failed")
         # Redirect to frontend with token
         return redirect(f"{frontend_url}/auth/callback?token={tokens['access']}&refresh={tokens['refresh']}")
     
@@ -417,6 +421,11 @@ def verify_authy_fallback(request):
                 'message': 'Invalid verification code'
             }, status=status.HTTP_401_UNAUTHORIZED)
             
+    except AuthenticationFailed:
+        return Response({
+            'success': False,
+            'message': 'Authentication failed'
+        }, status=status.HTTP_401_UNAUTHORIZED)
     except Exception as e:
         logger.error(f"Authy verification error: {str(e)}")
         return Response({

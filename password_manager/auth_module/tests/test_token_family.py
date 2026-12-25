@@ -8,11 +8,13 @@ with a single bulk insert.
 """
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
+from datetime import timedelta
 import threading
 from unittest.mock import patch
 
 from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
@@ -257,6 +259,36 @@ class SignInDuringRevocationTests(TransactionTestCase):
             with commit_first(change), self.assertRaises(AuthenticationFailed):
                 issue_sign_in_token(self.user)
         self.assertEqual(live_ids(self.user), [])
+
+    def test_a_refused_oauth_or_authy_sign_in_says_so(self):
+        from django.contrib.auth.models import AnonymousUser
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from auth_module import oauth_views
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+
+        callback = APIRequestFactory().get('/')
+        force_authenticate(callback, self.user)
+        r = oauth_views.oauth_callback(callback)
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.url.endswith('/login?error=auth_failed'))
+
+        verify = APIRequestFactory().post('/', {'token': '123456'}, format='json')
+        verify.user = AnonymousUser()
+        verify.session = {'authy_id': 'a1', 'pending_user_id': self.user.pk}
+        with patch.object(oauth_views.authy_service, 'verify_token', return_value=True):
+            r = oauth_views.verify_authy_fallback(verify)
+        self.assertEqual(r.status_code, 401)
+        self.assertNotIn('tokens', r.data)
+
+    def test_a_sign_in_on_a_server_with_a_slower_clock_waits_too(self):
+        now = timezone.now()
+        with patch('auth_module.login_verifier.timezone.now', return_value=now.replace(microsecond=0)):
+            revoke_sessions(self.user)
+        slower = now.replace(microsecond=0) - timedelta(seconds=0.5)
+        with patch('auth_module.login_verifier.timezone.now', return_value=slower), \
+                patch('auth_module.login_verifier.time.sleep') as sleep:
+            issue_sign_in_token(self.user)
+        sleep.assert_called_once_with(1.5)
 
     def _sign_in_while_open(self, change):
         """Sign in while ``change`` has run but not committed; it commits 0.5 s

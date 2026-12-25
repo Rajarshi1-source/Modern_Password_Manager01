@@ -187,7 +187,8 @@ def wait_for_revocation_cutoff(sender, instance, created=False, raw=False, **kwa
     )
     if cutoff is not None:
         delay = (cutoff - timezone.now()).total_seconds()
-        if 0 < delay <= 1:
+        # One second, and another for server clocks that differ a little.
+        if 0 < delay <= 2:
             time.sleep(delay)
 
 
