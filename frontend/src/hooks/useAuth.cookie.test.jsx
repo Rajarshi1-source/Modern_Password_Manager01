@@ -146,16 +146,30 @@ describe('a cookie refresh', () => {
   it('signs the tab out if another tab signed in to another account', async () => {
     const request = axios.post('/api/a/').catch((err) => err.message);
     (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'other') });
-    expect(await request).toBe('No refresh token available');
+    expect(await request).toBe('Cookie session could not be refreshed');
     expect(store.getAccessToken()).toBeNull();
     expect(window.location.href).toBe('/');
     expect(sent.map((r) => r.url)).toEqual([REFRESH]); // the other session is not signed out
+  });
+
+  it.each([
+    ['refused', 401, {}],
+    ['for another account', 200, { access: jwt(2, 'other') }],
+  ])('%s does not take over a sign-in another tab stored', async (_name, status, data) => {
+    localStorage.setItem('accessToken', jwt(3, 'oauth'));
+    localStorage.setItem('refreshToken', 'oauth-refresh');
+    const request = axios.post('/api/a/').catch((err) => err.message);
+    (await waitFor(REFRESH)).answer(status, data);
+    expect(await request).toBe('Cookie session could not be refreshed');
+    expect(store.getAccessToken()).toBeNull();
+    expect(localStorage.getItem('refreshToken')).toBe('oauth-refresh');
   });
 
   it('the app asked for does not sign that other tab out either', async () => {
     const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
     (await waitFor(REFRESH)).answer(200, { access: FRESH });
     await until(() => expect(result.current.isAuthenticated).toBe(true));
+    localStorage.setItem('refreshToken', 'oauth-refresh');
     await act(async () => {
       const asked = result.current.refreshToken().catch((err) => err);
       (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
@@ -164,6 +178,7 @@ describe('a cookie refresh', () => {
     expect(result.current.isAuthenticated).toBe(false);
     expect(store.getAccessToken()).toBeNull();
     expect(sent.map((r) => r.url)).toEqual([REFRESH, REFRESH]);
+    expect(localStorage.getItem('refreshToken')).toBe('oauth-refresh');
   });
 
   it('works where the browser has no locks', async () => {
