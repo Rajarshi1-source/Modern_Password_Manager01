@@ -903,6 +903,52 @@ class UnlockLockedAccountTests(TestCase):
         other.refresh_from_db()
         self.assertEqual((used.status, other.status), ('revoked', 'active'))
 
+    def _late_share_release(self, event, ago=timedelta(hours=4)):
+        """Shares released before an unlock ten days ago; their notice came ``ago``, by
+        default outside NOTICE_LAG of the reset the owner is about to cancel."""
+        from auth_module.recovery_notice import create_notice
+        self._vault()
+        self._unlocked_then_replaced(timedelta(days=10), timedelta(days=20))
+        self._factor('passkey')
+        late = create_notice(self.user, event, occurred_at=timezone.now() - timedelta(days=11))
+        when = timezone.now() - ago
+        RecoveryNotice.objects.filter(pk=late.pk).update(created_at=when, cancel_until=when)
+
+    def test_shares_reported_by_a_superseded_notice_still_revoke_the_social_factor(self):
+        for event in ('guardian_recovery_completed', 'social_recovery_completed'):
+            with self.subTest(event), transaction.atomic():
+                self._late_share_release(event)
+                social = self._factor('social_mesh')
+                self._lock()
+                self._unlock()
+                social.refresh_from_db()
+                self.assertEqual(social.status, 'revoked')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
+    def test_shares_reported_by_a_superseded_notice_keep_a_replaced_social_factor_revoked(self):
+        from auth_module.recovery_models_v2 import RecoveryWrappedDEK
+        self._late_share_release('guardian_recovery_completed')
+        old = self._factor('social_mesh')
+        RecoveryWrappedDEK.objects.filter(pk=old.pk).update(status='revoked', revoked_at=timezone.now())
+        self._factor('social_mesh', age=timedelta(0))
+        self._lock()
+        self._unlock()
+        self.assertFalse(RecoveryWrappedDEK.objects.filter(
+            user=self.user, factor_type='social_mesh', status='active').exists())
+
+    def test_shares_released_before_an_unlock_do_not_cost_a_social_factor_enrolled_after_it(self):
+        for ago in (timedelta(hours=4), timedelta(minutes=10)):
+            with self.subTest(ago), transaction.atomic():
+                self._late_share_release('guardian_recovery_completed', ago)
+                owners = self._factor('social_mesh', age=timedelta(days=9))
+                self._lock()
+                self._unlock()
+                owners.refresh_from_db()
+                self.assertEqual(owners.status, 'active')
+                transaction.set_rollback(True)
+            self.user.refresh_from_db()
+
     def _lock_from_last_mail(self):
         from auth_module.recovery_notice import cancel_from_notice
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, mail.outbox[-1].body).group(1)))

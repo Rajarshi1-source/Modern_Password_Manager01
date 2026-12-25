@@ -251,9 +251,10 @@ def _void_started_recovery(user):
 
 def _lock_period(user):
     """For the account's lock: the factors vault recoveries used while its
-    notice was open, and when the first recovery or reset of that period began.
+    notice was open, with any social_mesh factor whose shares a late notice reports,
+    and when the first recovery or reset of that period began.
     (None, None) if a notice's cancel did not lock it."""
-    from django.db.models import F
+    from django.db.models import F, Q
 
     from .models import RecoveryNotice
 
@@ -266,7 +267,7 @@ def _lock_period(user):
     )
     # Not a notice written after the unlock that superseded it (create_notice spends
     # its link at once): its event is older than its date, and that unlock settled it.
-    # A factor it says a recovery used still counts below.
+    # A factor it says a recovery used, or shares it says were released, still count below.
     current = period.filter(cancel_until__gt=F('created_at'))
 
     def reported(event, happened):
@@ -281,7 +282,7 @@ def _lock_period(user):
             or recent.filter(cancelled_at__isnull=False).exists())
 
     from .quantum_recovery_models import RecoveryAuditLog
-    from .recovery_models_v2 import VaultWrappedDEK
+    from .recovery_models_v2 import RecoveryWrappedDEK, VaultWrappedDEK
     unlocked = RecoveryAuditLog.objects.filter(
         user=user, event_type='account_unlocked',
     ).order_by('-timestamp').values_list('timestamp', flat=True).first()
@@ -307,14 +308,24 @@ def _lock_period(user):
     # from before the period that was reported in it.
     if replaced is not None and replaced < since and (replaced >= opened or swap_reported):
         since = replaced
-    return period.exclude(recovery_factor=None).values('recovery_factor'), since
+    held = Q(pk__in=period.exclude(recovery_factor=None).values('recovery_factor'))
+    # Shares a superseded notice reports went out before an unlock, so they cannot
+    # rebuild the seed of a social_mesh factor enrolled after the last one.
+    if unlocked is not None and period.filter(
+            event__in=SHARES_RELEASED_EVENTS, cancel_until__lte=F('created_at')).exists():
+        held |= Q(factor_type=RecoveryWrappedDEK.FactorType.SOCIAL_MESH, created_at__lt=unlocked)
+    return RecoveryWrappedDEK.objects.filter(held, user=user).values('pk'), since
 
 
 def _shares_released_since(user, since):
+    """Not from a superseded notice: ``_lock_period`` counts the factor those shares fit."""
+    from django.db.models import F
+
     from .models import RecoveryNotice
 
     return RecoveryNotice.objects.filter(
         user=user, event__in=SHARES_RELEASED_EVENTS, created_at__gte=since,
+        cancel_until__gt=F('created_at'),
     ).exists()
 
 
