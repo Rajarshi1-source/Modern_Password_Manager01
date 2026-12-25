@@ -17,6 +17,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from ultrasonic_pairing.models import (
     PairingPurpose,
@@ -129,6 +130,31 @@ class WrongResponderTest(TestCase):
                 sas_hmac_b64=_fake_sas(),
             )
         self.assertEqual(cm.exception.code, 'wrong_responder')
+
+
+@override_settings(ULTRASONIC_PAIRING_ENABLED=True, PAIRING_SESSION_TTL_SECONDS=120)
+class EnrollDeviceTest(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user('a5', 'a5@example.com', 'x' * 12)
+        bob = User.objects.create_user('b5', 'b5@example.com', 'x' * 12)
+        session, nonce_b64 = ps.initiate(
+            user=self.alice, pub_key_b64=_fake_pub(), purpose=PairingPurpose.DEVICE_ENROLL)
+        ps.claim(user=bob, nonce_b64=nonce_b64, pub_key_b64=_fake_pub())
+        ps.confirm(session_id=session.id, user=bob, sas_hmac_b64=_fake_sas())
+        self.request = {'session_id': session.id, 'user': bob, 'fingerprint': {'hash': 'fp'}}
+
+    def test_both_tokens_name_the_pairing(self):
+        tokens = ps.enroll_device(**self.request)
+        for token in (AccessToken(tokens['device_access_token']),
+                      RefreshToken(tokens['device_refresh_token'])):
+            self.assertEqual(token['device_fingerprint'], 'fp')
+            self.assertEqual(token['device_pairing_session'], str(self.request['session_id']))
+
+    def test_a_locked_account_gets_no_device(self):
+        User.objects.filter(pk=self.alice.pk).update(is_active=False)
+        with self.assertRaises(ps.PairingError) as cm:
+            ps.enroll_device(**self.request)
+        self.assertEqual(cm.exception.code, 'account_unavailable')
 
 
 @override_settings(ULTRASONIC_PAIRING_ENABLED=True, PAIRING_SESSION_TTL_SECONDS=120)

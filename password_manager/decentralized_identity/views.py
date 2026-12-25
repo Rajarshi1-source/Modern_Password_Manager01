@@ -13,7 +13,8 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework_simplejwt.tokens import RefreshToken
+
+from auth_module.token_family import issue_sign_in_token
 
 from .models import (
     RevocationList,
@@ -232,7 +233,7 @@ def sign_in_verify(request):
             {"verified": False, "errors": errors},
             status=status.HTTP_401_UNAUTHORIZED,
         )
-    refresh = RefreshToken.for_user(user)
+    refresh = issue_sign_in_token(user)
     resp = Response(
         {
             "verified": True,

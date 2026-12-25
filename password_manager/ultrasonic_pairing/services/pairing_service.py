@@ -26,6 +26,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status as http_status
+from rest_framework.exceptions import AuthenticationFailed
 
 from ..models import (
     PairingEvent,
@@ -416,12 +417,19 @@ def enroll_device(
     # to a signed payload so tests can exercise the flow without the
     # full auth stack.
     try:
-        from rest_framework_simplejwt.tokens import RefreshToken
-        refresh = RefreshToken.for_user(session.initiator)
-        refresh['device_pairing_session'] = str(session.id)
-        refresh['device_fingerprint'] = (fingerprint or {}).get('hash', '')
+        from auth_module.token_family import issue_sign_in_token
+        refresh = issue_sign_in_token(
+            session.initiator,
+            device_pairing_session=str(session.id),
+            device_fingerprint=(fingerprint or {}).get('hash', ''),
+        )
         access = str(refresh.access_token)
         refresh_str = str(refresh)
+    except AuthenticationFailed as exc:
+        raise PairingError(
+            'account_unavailable', 'the account cannot be signed in to',
+            http_status_code=http_status.HTTP_403_FORBIDDEN,
+        ) from exc
     except Exception as exc:  # pragma: no cover - depends on auth app config
         logger.warning('simplejwt unavailable; using opaque fallback (%s)', exc)
         access = secrets.token_urlsafe(32)

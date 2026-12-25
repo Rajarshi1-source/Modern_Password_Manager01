@@ -10,13 +10,13 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework_simplejwt.tokens import RefreshToken
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
 from allauth.socialaccount.providers.github.views import GitHubOAuth2Adapter
 from allauth.socialaccount.providers.apple.views import AppleOAuth2Adapter
 from dj_rest_auth.registration.views import SocialLoginView, SocialConnectView
 from .services.authy_service import authy_service
+from .token_family import issue_sign_in_token
 from django.contrib.auth.models import User
 import logging
 import os
@@ -29,7 +29,7 @@ def get_tokens_for_user(user):
     """
     Generate JWT tokens for a user
     """
-    refresh = RefreshToken.for_user(user)
+    refresh = issue_sign_in_token(user)
     return {
         'refresh': str(refresh),
         'access': str(refresh.access_token),

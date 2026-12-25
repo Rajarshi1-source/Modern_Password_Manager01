@@ -120,6 +120,30 @@ class _SignInRefreshToken(RefreshToken):
         return super().access_token
 
 
+def issue_sign_in_token(user, **claims):
+    """The refresh token (its ``access_token`` made too) of a new sign-in.
+
+    Every sign-in issues here, under the account lock ``revoke_sessions``
+    takes, so it is either ended by a revocation or starts after its cutoff.
+    ``user`` was authenticated before the lock (hashing is slow, and a
+    failure's own records must not roll back), so one whose password was
+    replaced, or whose account was locked, while this waited is refused."""
+    with transaction.atomic():
+        lock_sessions(user.pk)
+        if not get_user_model().objects.filter(
+                pk=user.pk, password=user.password, is_active=True).exists():
+            raise AuthenticationFailed(
+                TokenObtainPairSerializer.default_error_messages['no_active_account'],
+                'no_active_account')
+        token = _SignInRefreshToken.for_user(user)
+        for name, value in claims.items():
+            token[name] = value
+        # Dated here too: made after the lock, it could be newer than a
+        # revocation that had already ended this sign-in.
+        _ = token.access_token
+        return token
+
+
 class FamilyLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
     """
     Custom TokenObtainPairSerializer that enforces the refresh token
@@ -133,21 +157,7 @@ class FamilyLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     @classmethod
     def get_token(cls, user):
-        """Issue under the account lock ``revoke_sessions`` takes, so this
-        sign-in is either ended by a revocation or starts after its cutoff.
-        The password was checked before the lock (hashing is slow, and a
-        failure's own records must not roll back), so one replaced while
-        this waited is refused here."""
-        with transaction.atomic():
-            lock_sessions(user.pk)
-            if not get_user_model().objects.filter(pk=user.pk, password=user.password).exists():
-                raise AuthenticationFailed(
-                    cls.default_error_messages['no_active_account'], 'no_active_account')
-            token = super().get_token(user)
-            # Dated here too: made after the lock, it could be newer than a
-            # revocation that had already ended this sign-in.
-            _ = token.access_token
-            return token
+        return issue_sign_in_token(user)
 
     def validate(self, attrs):
         # An account still on its master password switches to the login

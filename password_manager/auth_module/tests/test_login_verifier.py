@@ -285,6 +285,27 @@ class EmailResetTests(TestCase):
         r = self.anon.post('/api/auth/token/refresh/', {'refresh': refresh}, format='json')
         self.assertEqual(r.status_code, 401)
 
+    def test_the_reset_ends_an_access_token_of_the_same_second(self):
+        from rest_framework_simplejwt.tokens import AccessToken
+        me = '/api/auth/me/'
+        link = self._link()
+        now = timezone.now().replace(microsecond=0)
+        token = AccessToken.for_user(self.user)
+        token['iat'] = int(now.timestamp())
+        self.anon.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+        self.assertEqual(self.anon.get(me).status_code, 200)
+        self.anon.credentials()
+        with patch('auth_module.login_verifier.timezone.now', return_value=now):
+            self.assertEqual(self._reset(*link).status_code, 200)
+        self.anon.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+        self.assertEqual(self.anon.get(me).status_code, 401)
+
+    def test_a_sign_in_right_after_the_reset_works(self):
+        self.assertEqual(self._reset(*self._link()).status_code, 200)
+        access = _sign_in(self.anon, 'owner', NEW_VERIFIER).json()['access']
+        self.anon.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+        self.assertEqual(self.anon.get('/api/auth/me/').status_code, 200)
+
     def test_the_link_expires_after_an_hour(self):
         from django.conf import settings
         self.assertEqual(settings.PASSWORD_RESET_TIMEOUT, 3600)
