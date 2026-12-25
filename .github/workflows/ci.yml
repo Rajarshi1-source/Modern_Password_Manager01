@@ -164,8 +164,8 @@ jobs:
           # instead of accumulating downloads. Combined with the
           # ``Free disk space on runner`` step above, this comfortably
           # fits the full ML dep tree in the runner's disk budget.
-          python -m pip install --no-cache-dir --upgrade pip
-          pip install --no-cache-dir -r requirements.txt
+          python -m pip install --no-cache-dir --upgrade pip "uv==0.13.15"
+          uv pip install --system --no-cache -r requirements.txt
           # safety runs in its own environment: it caps filelock <4, and the
           # fixed filelock is 4.3.0+. Installed here it would downgrade it in
           # the environment the tests run in.

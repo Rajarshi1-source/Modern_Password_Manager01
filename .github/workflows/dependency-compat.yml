@@ -5,14 +5,15 @@ name: Dependency Compatibility
 #
 # Three checks, because none alone is enough:
 #
-#   1. RESOLVE -- `pip install --dry-run` (nothing is installed) over the
-#      requirement sets that actually ship or get tested. A conflict between
+#   1. RESOLVE -- nothing is installed -- the requirement sets that actually ship
+#      or get tested, with the installer that installs them: `uv pip compile` for
+#      the `uv: true` legs, `pip install --dry-run` for the rest. The two can pick
+#      different versions of the same set. A conflict between
 #      version bounds (e.g. pyOpenSSL 26.2.0 capping cryptography<49 while the
 #      app pins cryptography 50.x, or fido2 2.0.x capping <48) fails here in
-#      about a minute instead of 25 minutes into the backend tests -- or, for the
-#      ML layer of docker/backend/Dockerfile, never: that layer is installed with
-#      `|| echo "::warning ...skipped"`, so a conflict there ships an image
-#      without its ML dependencies (with only a build-log warning). core + ml are
+#      about a minute instead of 25 minutes into the backend tests -- or, between
+#      the core and ML layers of docker/backend/Dockerfile, never: installing the
+#      second layer does not check what the first one asks for. core + ml are
 #      therefore resolved TOGETHER.
 #
 #   2. SMOKE -- .github/scripts/dependency_smoke.py exercises the crypto / TLS
@@ -38,8 +39,8 @@ name: Dependency Compatibility
 #   * Every leg blocks. The shipped-image and lock-file legs started as advisory
 #     and were made blocking in PR #604, after 8 green weekly runs in a row. Set
 #     `advisory: true` on a NEW leg until it has a few green weeks of its own.
-#   * `pip install --dry-run` may build sdist metadata, i.e. run package build
-#     code, exactly like the existing `pip install` steps. The job has
+#   * Resolving may build sdist metadata, i.e. run package build code, exactly
+#     like the existing install steps. The job has
 #     contents: read, no secrets, and Harden-Runner in audit mode.
 # =============================================================================
 
@@ -99,16 +100,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Exactly what docker/backend/Dockerfile installs, resolved together.
+          # Exactly what docker/backend/Dockerfile installs, in its order.
           - name: Shipped image (core + ml)
+            uv: true
             args: >-
-              -r password_manager/requirements-core.txt
-              -r password_manager/requirements-ml.txt
+              password_manager/requirements-core.txt
+              password_manager/requirements-ml.txt
             smoke: true
             advisory: false
           # What ci.yml / backend-ci.yml install and run the test suite against.
           - name: Test environment (requirements.txt)
-            args: -r password_manager/requirements.txt
+            uv: true
+            args: password_manager/requirements.txt
             smoke: true
             advisory: false
           # What security.yml installs. The constraints file pins transitive
@@ -179,13 +182,37 @@ jobs:
               print(f"  DROPPED (not installable from PyPI, see matrix comment): {d}")
           PY
 
-      - name: Resolve (no install)
+      - name: Resolve with uv (no install)
+        if: matrix.uv
         env:
           RESOLVE_ARGS: ${{ matrix.args }}
         run: |
           set -eu
-          # pip>=25 matches the Dockerfile: older pips hit "resolution-too-deep"
-          # against these unbounded specifiers.
+          # The version and index strategy of docker/backend/Dockerfile and the test jobs.
+          python -m pip install "uv==0.13.15"
+          # One file more each time: like an install on top of the previous layer, uv
+          # keeps the versions already in resolved.txt unless the new file refuses them.
+          set --
+          for file in $RESOLVE_ARGS; do
+            set -- "$@" "$file"
+            uv pip compile --python "$(which python)" --index-strategy unsafe-best-match \
+              --no-header --no-annotate --quiet -o resolved.txt "$@"
+          done
+          # The parts of pip's report that the steps below read.
+          python - <<'PY'
+          import json
+          pins = [line.split("==") for line in open("resolved.txt").read().split() if "==" in line]
+          json.dump({"install": [{"metadata": {"name": n, "version": v}} for n, v in pins]},
+                    open("resolved.json", "w"))
+          PY
+
+      - name: Resolve with pip (no install)
+        if: ${{ !matrix.uv }}
+        env:
+          RESOLVE_ARGS: ${{ matrix.args }}
+        run: |
+          set -eu
+          # Older pips hit "resolution-too-deep" against these unbounded specifiers.
           python -m pip install --upgrade "pip>=25.0"
           # --ignore-installed: judge the requirement set on its own, not
           # against whatever the runner image happens to have preinstalled.

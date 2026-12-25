@@ -186,8 +186,8 @@ jobs:
           # Phase G / G2: ``--no-cache-dir`` keeps pip from retaining
           # the 3-4 GB of downloaded ML wheels (torch + tensorflow +
           # nvidia-cu*) after install. Streams extract instead.
-          python -m pip install --no-cache-dir --upgrade pip
-          pip install --no-cache-dir -r password_manager/requirements.txt
+          python -m pip install --no-cache-dir --upgrade pip "uv==0.13.15"
+          uv pip install --system --no-cache -r password_manager/requirements.txt
           pip install --no-cache-dir pytest pytest-django pytest-cov pytest-asyncio
           df -h /
       

@@ -206,8 +206,8 @@ jobs:
       - name: Install backend dependencies
         run: |
           cd password_manager
-          python -m pip install --no-cache-dir --upgrade pip
-          pip install --no-cache-dir -r requirements.txt
+          python -m pip install --no-cache-dir --upgrade pip "uv==0.13.15"
+          uv pip install --system --no-cache -r requirements.txt
 
       - name: Start Django backend
         run: |
