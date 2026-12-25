@@ -254,6 +254,7 @@ jobs:
         working-directory: ./frontend
         run: >-
           npx playwright test e2e/guardian_recovery.spec.js e2e/vault_key_replace.spec.js
+          e2e/logout.spec.js
           --project=chromium --retries=0 --trace=retain-on-failure
           --reporter=list --output=guardian-test-results
 

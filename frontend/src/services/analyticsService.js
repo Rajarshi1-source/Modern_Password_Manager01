@@ -175,6 +175,15 @@ class AnalyticsService {
   }
   
   /**
+   * End the signed-in user's session. Sends nothing itself: a sign-out must
+   * not wait for the network. Does nothing if it has ended already.
+   */
+  endSession() {
+    if (this.userContext.userId || this.userContext.email) this.clearUserContext();
+    return Promise.resolve();
+  }
+  
+  /**
    * Track visibility changes (tab switching)
    */
   trackVisibilityChanges() {
