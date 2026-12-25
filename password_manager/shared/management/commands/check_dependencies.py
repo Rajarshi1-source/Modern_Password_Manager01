@@ -38,7 +38,8 @@ class Command(BaseCommand):
         parser.add_argument(
             '--save',
             action='store_true',
-            help='Save results to database',
+            help='Save results to database. The records describe one Python environment: '
+                 'always save from the same one, or each save replaces the findings of the other',
         )
 
     def handle(self, *args, **options):

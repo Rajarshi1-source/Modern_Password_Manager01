@@ -86,7 +86,8 @@ sudo apt-get install -y \
     cmake
 
 # Install PostgreSQL pgvector extension
-( cd "$(mktemp -d)" && \
+( build_dir="$(mktemp -d)" && \
+  cd "$build_dir" && \
   git clone https://github.com/pgvector/pgvector.git && \
   cd pgvector && \
   make && \
