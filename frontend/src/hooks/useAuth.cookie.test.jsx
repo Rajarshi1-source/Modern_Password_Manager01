@@ -1,6 +1,7 @@
 /** The refresh of the cookie sign-in (VITE_USE_COOKIE_AUTH), when its session changes meanwhile. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { AxiosError } from 'axios';
+import { act, renderHook, waitFor as until } from '@testing-library/react';
 
 const LOGIN = '/api/auth/cookie/token/';
 const REFRESH = '/api/auth/cookie/token/refresh/';
@@ -15,6 +16,7 @@ const FRESH = jwt(1, 'fresh');
 let sent; // requests in flight or answered, oldest first
 let cookie; // the service under test
 let store;
+let hook;
 
 const waitFor = (url, nth = 0) => vi.waitFor(() => {
   const found = sent.filter((r) => r.url === url)[nth];
@@ -57,7 +59,7 @@ beforeEach(async () => {
   // The hook adds its interceptors when loaded; the ones of the last test go.
   axios.interceptors.request.clear();
   axios.interceptors.response.clear();
-  await import('./useAuth');
+  hook = await import('./useAuth');
   cookie = await import('../services/cookieAuthService');
   store = await import('../services/tokenStore');
   store.setAccessToken(OLD);
@@ -148,6 +150,20 @@ describe('a cookie refresh', () => {
     expect(store.getAccessToken()).toBeNull();
     expect(window.location.href).toBe('/');
     expect(sent.map((r) => r.url)).toEqual([REFRESH]); // the other session is not signed out
+  });
+
+  it('the app asked for does not sign that other tab out either', async () => {
+    const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    await until(() => expect(result.current.isAuthenticated).toBe(true));
+    await act(async () => {
+      const asked = result.current.refreshToken().catch((err) => err);
+      (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
+      expect(await asked).toBeInstanceOf(Error);
+    });
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(store.getAccessToken()).toBeNull();
+    expect(sent.map((r) => r.url)).toEqual([REFRESH, REFRESH]);
   });
 
   it('works where the browser has no locks', async () => {

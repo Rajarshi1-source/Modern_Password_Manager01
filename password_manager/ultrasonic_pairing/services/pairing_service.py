@@ -28,6 +28,8 @@ from django.utils import timezone
 from rest_framework import status as http_status
 from rest_framework.exceptions import AuthenticationFailed
 
+from auth_module.token_family import issue_sign_in_token
+
 from ..models import (
     PairingEvent,
     PairingPurpose,
@@ -413,27 +415,18 @@ def enroll_device(
             http_status_code=http_status.HTTP_409_CONFLICT,
         )
 
-    # Mint a device JWT via SimpleJWT if available; if not, fall back
-    # to a signed payload so tests can exercise the flow without the
-    # full auth stack.
+    # Any other error leaves the session undelivered, so it can be retried.
     try:
-        from auth_module.token_family import issue_sign_in_token
         refresh = issue_sign_in_token(
             session.initiator,
             device_pairing_session=str(session.id),
             device_fingerprint=(fingerprint or {}).get('hash', ''),
         )
-        access = str(refresh.access_token)
-        refresh_str = str(refresh)
     except AuthenticationFailed as exc:
         raise PairingError(
             'account_unavailable', 'the account cannot be signed in to',
             http_status_code=http_status.HTTP_403_FORBIDDEN,
         ) from exc
-    except Exception as exc:  # pragma: no cover - depends on auth app config
-        logger.warning('simplejwt unavailable; using opaque fallback (%s)', exc)
-        access = secrets.token_urlsafe(32)
-        refresh_str = ''
 
     session.status = PairingStatus.DELIVERED
     session.completed_at = timezone.now()
@@ -441,7 +434,7 @@ def enroll_device(
     _log(session, 'enroll_device', actor=user, ip=ip, user_agent=user_agent,
          detail=(fingerprint or {}).get('hash', '')[:64])
     return {
-        'device_access_token': access,
-        'device_refresh_token': refresh_str,
+        'device_access_token': str(refresh.access_token),
+        'device_refresh_token': str(refresh),
         'account_user_id': session.initiator_id,
     }

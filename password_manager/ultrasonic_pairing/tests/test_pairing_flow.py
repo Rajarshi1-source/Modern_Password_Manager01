@@ -156,6 +156,12 @@ class EnrollDeviceTest(TestCase):
             ps.enroll_device(**self.request)
         self.assertEqual(cm.exception.code, 'account_unavailable')
 
+    def test_a_failure_to_issue_leaves_the_pairing_to_retry(self):
+        with mock.patch('auth_module.token_family.lock_sessions', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                ps.enroll_device(**self.request)
+        self.assertTrue(ps.enroll_device(**self.request)['device_refresh_token'])
+
 
 @override_settings(ULTRASONIC_PAIRING_ENABLED=True, PAIRING_SESSION_TTL_SECONDS=120)
 class ShareAndDeliverTest(TestCase):
