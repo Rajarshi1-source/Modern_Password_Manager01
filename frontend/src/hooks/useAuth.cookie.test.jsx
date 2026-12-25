@@ -1,0 +1,159 @@
+/** The refresh of the cookie sign-in (VITE_USE_COOKIE_AUTH), when its session changes meanwhile. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import axios, { AxiosError } from 'axios';
+
+const LOGIN = '/api/auth/cookie/token/';
+const REFRESH = '/api/auth/cookie/token/refresh/';
+const LOGOUT = '/api/auth/cookie/token/logout/';
+const realAdapter = axios.defaults.adapter;
+const realLocation = window.location;
+
+const jwt = (userId, name) => `h.${btoa(JSON.stringify({ user_id: userId, name }))}.s`;
+const OLD = jwt(1, 'old');
+const FRESH = jwt(1, 'fresh');
+
+let sent; // requests in flight or answered, oldest first
+let cookie; // the service under test
+let store;
+
+const waitFor = (url, nth = 0) => vi.waitFor(() => {
+  const found = sent.filter((r) => r.url === url)[nth];
+  expect(found).toBeDefined();
+  return found;
+});
+const settled = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+
+/** One request at a time, like the browser's. */
+function fakeLocks() {
+  let last = Promise.resolve();
+  return {
+    request: (_name, run) => {
+      const mine = last.then(run);
+      last = mine.catch(() => {});
+      return mine;
+    },
+  };
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  sent = [];
+  delete window.location;
+  window.location = { href: '/vault' };
+  vi.stubGlobal('navigator', { ...window.navigator, locks: fakeLocks() });
+  axios.defaults.adapter = (config) => new Promise((resolve, reject) => {
+    const answer = (status, data = {}) => {
+      const response = { status, data, headers: {}, config };
+      if (status < 400) resolve(response);
+      else reject(new AxiosError('refused', 'ERR', config, null, response));
+    };
+    const cancelled = () => reject(new AxiosError('cancelled', 'ERR_CANCELED', config));
+    config.signal?.addEventListener('abort', cancelled);
+    if ([LOGIN, REFRESH, LOGOUT].includes(config.url)) sent.push({ url: config.url, answer });
+    else answer(config.headers.Authorization === `Bearer ${OLD}` ? 401 : 200);
+  });
+  vi.stubEnv('VITE_USE_COOKIE_AUTH', 'true');
+  vi.resetModules();
+  // The hook adds its interceptors when loaded; the ones of the last test go.
+  axios.interceptors.request.clear();
+  axios.interceptors.response.clear();
+  await import('./useAuth');
+  cookie = await import('../services/cookieAuthService');
+  store = await import('../services/tokenStore');
+  store.setAccessToken(OLD);
+});
+
+afterEach(() => {
+  axios.defaults.adapter = realAdapter;
+  window.location = realLocation;
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+const requestsDuringRefresh = async () => {
+  const first = axios.post('/api/a/').catch((err) => err.response.status);
+  await waitFor(REFRESH);
+  const waiting = axios.get('/api/b/').catch((err) => err.response.status);
+  await settled();
+  return [first, waiting];
+};
+
+describe('a cookie refresh', () => {
+  it('retries the requests that waited for it', async () => {
+    const requests = await requestsDuringRefresh();
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    expect((await Promise.all(requests)).map((r) => r.status)).toEqual([200, 200]);
+    expect(store.getAccessToken()).toBe(FRESH);
+  });
+
+  it('is cancelled by a sign-out, and the requests that waited fail', async () => {
+    const requests = await requestsDuringRefresh();
+    const signedOut = cookie.logoutWithCookie();
+    expect(await Promise.all(requests)).toEqual([401, 401]);
+    (await waitFor(LOGOUT)).answer(200);
+    await signedOut;
+    expect(store.getAccessToken()).toBeNull();
+    expect(window.location.href).toBe('/vault');
+  });
+
+  it('leaves the session signed in to since alone', async () => {
+    const requests = await requestsDuringRefresh();
+    const signedOut = cookie.logoutWithCookie();
+    (await waitFor(LOGOUT)).answer(200);
+    await signedOut;
+    const signedIn = cookie.loginWithCookie({ username: 'new', password: 'v' });
+    (await waitFor(LOGIN)).answer(200, { access: jwt(2, 'new') });
+    await signedIn;
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    expect(await Promise.all(requests)).toEqual([401, 401]);
+    expect(store.getAccessToken()).toBe(jwt(2, 'new'));
+    expect(window.location.href).toBe('/vault');
+  });
+
+  it('drops an answer that arrives as the session ends', async () => {
+    const refreshed = cookie.refreshAccessTokenViaCookie().catch((err) => err);
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    store.clearAccessToken();
+    expect(await refreshed).toBeInstanceOf(cookie.SessionChangedError);
+    expect(store.getAccessToken()).toBeNull();
+  });
+
+  it('that waited for a sign-in is not sent', async () => {
+    const signedIn = cookie.loginWithCookie({ username: 'new', password: 'v' });
+    const refreshed = cookie.refreshAccessTokenViaCookie().catch((err) => err);
+    (await waitFor(LOGIN)).answer(200, { access: jwt(2, 'new') });
+    await signedIn;
+    expect(await refreshed).toBeInstanceOf(cookie.SessionChangedError);
+    expect(sent.map((r) => r.url)).toEqual([LOGIN]);
+    expect(store.getAccessToken()).toBe(jwt(2, 'new'));
+  });
+
+  it('that is refused does not cancel the next one, which waits its turn', async () => {
+    const first = cookie.refreshAccessTokenViaCookie();
+    const second = cookie.refreshAccessTokenViaCookie();
+    await waitFor(REFRESH);
+    await settled();
+    expect(sent).toHaveLength(1);
+    sent[0].answer(401);
+    expect(await first).toBeNull();
+    (await waitFor(REFRESH, 1)).answer(200, { access: FRESH });
+    expect(await second).toBe(FRESH);
+    expect(store.getAccessToken()).toBe(FRESH);
+  });
+
+  it('signs the tab out if another tab signed in to another account', async () => {
+    const request = axios.post('/api/a/').catch((err) => err.message);
+    (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'other') });
+    expect(await request).toBe('No refresh token available');
+    expect(store.getAccessToken()).toBeNull();
+    expect(window.location.href).toBe('/');
+    expect(sent.map((r) => r.url)).toEqual([REFRESH]); // the other session is not signed out
+  });
+
+  it('works where the browser has no locks', async () => {
+    vi.stubGlobal('navigator', {});
+    const refreshed = cookie.refreshAccessTokenViaCookie();
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    expect(await refreshed).toBe(FRESH);
+  });
+});

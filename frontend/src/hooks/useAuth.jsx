@@ -42,6 +42,7 @@ import {
   loginWithCookie,
   refreshAccessTokenViaCookie,
   logoutWithCookie,
+  SessionChangedError,
 } from '../services/cookieAuthService';
 import {
   getAccessToken as getInMemoryAccessToken,
@@ -61,7 +62,7 @@ import { signInWithVerifier } from '../services/loginVerifier';
 // so existing logged-in users keep their session. Roll this out by
 // setting VITE_USE_COOKIE_AUTH=true in the environment.
 const USE_COOKIE_AUTH =
-  (import.meta?.env?.VITE_USE_COOKIE_AUTH || '').toString().toLowerCase() === 'true';
+  (import.meta.env.VITE_USE_COOKIE_AUTH || '').toString().toLowerCase() === 'true';
 
 // ==============================================================================
 // AUTH CONTEXT
@@ -126,10 +127,6 @@ const subscribeTokenRefresh = (callback) => {
   refreshSubscribers.push(callback);
 };
 
-// The session a refresh was started for ended, or was replaced by another, while
-// the refresh was in flight: its answer must not touch the tokens stored now.
-class SessionChangedError extends Error {}
-
 const onTokenRefreshed = (newAccessToken) => {
   refreshSubscribers.forEach((callback) => callback(newAccessToken));
   refreshSubscribers = [];
@@ -158,8 +155,9 @@ const refreshAccessToken = async () => {
       if (access) return access;
       // access === null: cookie missing / refresh returned no token.
       // Fall through to the legacy refresh below if available.
-    } catch {
-      /* fall through to legacy */
+    } catch (err) {
+      if (err instanceof SessionChangedError) throw err;
+      /* otherwise fall through to legacy */
     }
     // No cookie path succeeded. The legacy refresh-token may still
     // be in localStorage from a pre-flag session — try it.

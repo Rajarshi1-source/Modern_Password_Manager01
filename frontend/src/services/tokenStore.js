@@ -54,6 +54,12 @@
 let _accessToken = null;
 let _accessTokenExpiresAtMs = null;
 
+// Aborted when this tab's session ends, so a refresh started in it stops.
+let _session = new AbortController();
+
+/** Signal of the current session; take it when a request starts. */
+export const sessionSignal = () => _session.signal;
+
 // Listeners notified when the token transitions from absent → present
 // or present → absent. Used by the auth provider to flip
 // `isAuthenticated` without exposing the token value to components.
@@ -118,9 +124,12 @@ export function isAccessTokenExpired(graceSeconds = 30) {
   return Date.now() >= _accessTokenExpiresAtMs - graceSeconds * 1000;
 }
 
-/** Drop the in-memory token. Does NOT touch the refresh cookie —
- *  call the cookie-logout endpoint for that. */
+/** End this tab's session: drop the in-memory token and cancel a refresh in
+ *  flight. Does NOT touch the refresh cookie — call the cookie-logout
+ *  endpoint for that. */
 export function clearAccessToken() {
+  _session.abort();
+  _session = new AbortController();
   setAccessToken(null);
 }
 
