@@ -9,7 +9,6 @@ with a single bulk insert.
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 import threading
-import time
 from unittest.mock import patch
 
 from django.db import connection, connections, transaction
@@ -23,6 +22,7 @@ from auth_module.token_family import (
     FamilyLimitedTokenObtainPairSerializer,
     aenforce_token_family_limit,
     enforce_token_family_limit,
+    issue_sign_in_token,
 )
 
 
@@ -192,7 +192,7 @@ class SignInDuringRevocationTests(TransactionTestCase):
         revoke_sessions(user)
 
     def _replace_key(self):
-        revoke_sessions(self.user, same_second=True)
+        revoke_sessions(self.user)
 
     def _assert_new_session(self, access):
         self.assertIsNotNone(access)
@@ -219,12 +219,11 @@ class SignInDuringRevocationTests(TransactionTestCase):
             self._assert_new_session(self._sign_in())
 
     def test_a_revocation_right_after_the_lock_ends_the_access_token(self):
-        """It commits once the lock is released, a second later than the token."""
+        """It commits once the lock is released, mostly in the token's own second."""
         real = FamilyLimitedTokenObtainPairSerializer.get_token
 
         def then_revoked(user):
             token = real(user)
-            time.sleep(1.01)
             with transaction.atomic():
                 revoke_sessions(self.user)
             return token
@@ -233,6 +232,30 @@ class SignInDuringRevocationTests(TransactionTestCase):
                           side_effect=then_revoked):
             access = self._sign_in()
         self.assertTrue(access_token_revoked(self.user, access))
+        self.assertEqual(live_ids(self.user), [])
+
+    def test_every_other_sign_in_waits_for_the_lock_too(self):
+        """Sign-ins without a password, whose user was loaded before the change."""
+        from auth_module import oauth_views, oidc_views
+
+        def commit_first(change):
+            def run(user_id):
+                with transaction.atomic():
+                    change()
+            return patch('auth_module.token_family.lock_sessions', side_effect=run)
+
+        for views in (oauth_views, oidc_views):
+            with self.subTest(views.__name__), commit_first(self._replace_key) as lock:
+                access = AccessToken(views.get_tokens_for_user(self.user)['access'])
+                lock.assert_called_once()
+                self.assertFalse(access_token_revoked(self.user, access))
+        BlacklistedToken.objects.bulk_create(
+            [BlacklistedToken(token_id=pk) for pk in live_ids(self.user)])
+        locked = User.objects.filter(pk=self.user.pk)
+        for change in (lambda: locked.update(is_active=False),
+                       lambda: locked.update(is_active=True, password='replaced')):
+            with commit_first(change), self.assertRaises(AuthenticationFailed):
+                issue_sign_in_token(self.user)
         self.assertEqual(live_ids(self.user), [])
 
     def _sign_in_while_open(self, change):

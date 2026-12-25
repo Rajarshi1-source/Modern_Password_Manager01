@@ -20,12 +20,13 @@ from fido2.utils import websafe_encode
 from fido2 import cbor
 from fido2.server import Fido2Server
 from .models import UserPasskey
+from .token_family import issue_sign_in_token
 from django.contrib.auth.decorators import login_required
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework.exceptions import AuthenticationFailed
 from password_manager.api_utils import error_response, success_response
 from django.conf import settings
 
@@ -380,13 +381,16 @@ def webauthn_complete_authentication(request):
                 logger.warning("Passkey %s signature counter did not increase", passkey.pk)
                 return _authentication_failed()
 
+        try:
+            refresh = issue_sign_in_token(user)
+        except AuthenticationFailed:
+            return _authentication_failed()
+
         logger.info(f"Passkey authentication successful for user_id={user.id}")
 
         # Log in the user (for session-based auth). Two auth backends are
         # configured, so login() needs to be told which one vouched.
         login(request, user, backend='django.contrib.auth.backends.ModelBackend')
-
-        refresh = RefreshToken.for_user(user)
 
         return success_response({
             "success": True,

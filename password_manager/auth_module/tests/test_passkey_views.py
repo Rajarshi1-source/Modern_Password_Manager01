@@ -200,6 +200,21 @@ class PasskeyViewTests(TestCase):
         self.assertTrue(body['tokens']['access'])
         self.assertEqual(UserPasskey.objects.get(user=self.owner).sign_count, authenticator.counter)
 
+    def test_complete_refuses_an_account_locked_while_it_ran(self):
+        authenticator = SoftAuthenticator()
+        self._register(self.owner, authenticator)
+        client = APIClient()
+        options = self._begin(client)
+
+        def lock_account(user_id):
+            User.objects.filter(pk=user_id).update(is_active=False)
+
+        with patch('auth_module.token_family.lock_sessions', side_effect=lock_account):
+            r = client.post(
+                reverse('authenticate_passkey_complete'), authenticator.get(options), format='json')
+        self._assert_uniform_failure(r)
+        self.assertNotIn('_auth_user_id', client.session)
+
     def test_complete_round_trip_with_a_64_byte_credential_id(self):
         authenticator = SoftAuthenticator(credential_id_length=64)
         self._register(self.owner, authenticator)

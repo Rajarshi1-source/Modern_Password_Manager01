@@ -21,9 +21,9 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from .services.oidc_service import (
     OIDCError,
@@ -31,6 +31,7 @@ from .services.oidc_service import (
     OIDCValidationError,
     get_oidc_service,
 )
+from .token_family import issue_sign_in_token
 from shared.log_safe import log_safe
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ User = get_user_model()
 
 def get_tokens_for_user(user):
     """Generate JWT tokens for a user"""
-    refresh = RefreshToken.for_user(user)
+    refresh = issue_sign_in_token(user)
     return {
         'refresh': str(refresh),
         'access': str(refresh.access_token),
@@ -374,6 +375,8 @@ def oidc_callback(request):
     except OIDCError as e:
         logger.error(f"OIDC callback error: {e}")
         return _callback_redirect('oidc_error', 'Authentication failed')
+    except AuthenticationFailed:
+        return _callback_redirect('auth_failed', 'Authentication failed')
     except Exception as e:
         logger.exception(f"Unexpected OIDC callback error: {e}")
         return _callback_redirect('server_error', 'Server error')

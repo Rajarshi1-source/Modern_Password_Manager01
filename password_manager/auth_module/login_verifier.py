@@ -85,25 +85,24 @@ def mark_login_verifier(user):
     )
 
 
-def revoke_sessions(user, same_second=False):
+def revoke_sessions(user):
     """End every session of ``user`` after its credential was replaced
     through recovery or an email reset: blacklist its live refresh tokens,
     drop its legacy DRF token and its Django sessions, and record the time so access tokens issued
     before it are refused too (``access_token_revoked``).
 
-    ``same_second`` also refuses access tokens issued in the current second,
-    for a caller whose user is not signed in again at once."""
+    The time is the start of the next second, because ``iat`` has no fraction:
+    tokens issued earlier in this second are refused as well. A sign-in right
+    after this waits for that moment (``wait_for_revocation_cutoff``)."""
     from rest_framework.authtoken.models import Token
     from .models import LoginVerifierState
     # Taken before the scan below, so a refresh in flight either finishes
     # first (and its new token is in the scan) or waits and then finds its
     # presented token blacklisted (see lock_sessions).
     lock_sessions(user.pk)
-    revoked_at = timezone.now()
-    if same_second:
-        revoked_at = revoked_at.replace(microsecond=0) + timedelta(seconds=1)
-    # Never moved back: a later revocation in the same second as a
-    # ``same_second`` one would otherwise accept that second's tokens again.
+    revoked_at = timezone.now().replace(microsecond=0) + timedelta(seconds=1)
+    # Never moved back (server clocks can differ a little): that would accept
+    # tokens an earlier revocation ended.
     current = (
         LoginVerifierState.objects.filter(user=user)
         .values_list('sessions_revoked_at', flat=True).first()
@@ -176,7 +175,7 @@ def lock_sessions(user_id):
 
 def wait_for_revocation_cutoff(sender, instance, created=False, raw=False, **kwargs):
     """post_save on OutstandingToken, which each sign-in writes before it
-    issues the access token: ``revoke_sessions(same_second=True)`` refuses
+    issues the access token: ``revoke_sessions`` refuses
     access tokens issued before the start of the next second, so a sign-in
     inside that second waits for it rather than get a token already refused."""
     from .models import LoginVerifierState
@@ -196,10 +195,8 @@ def access_token_revoked(user, token):
     """True if ``token`` (a validated simplejwt access token) was issued
     before ``user``'s sessions were last revoked.
 
-    Compares whole seconds (``iat`` has no fraction), so a token issued in
-    the same second as the revocation is still accepted; that keeps a
-    sign-in right after a recovery working. ``revoke_sessions(same_second=True)``
-    closes that second."""
+    Compares whole seconds (``iat`` has no fraction); ``revoke_sessions``
+    records the start of the second after it."""
     from .models import LoginVerifierState
     revoked_at = (
         LoginVerifierState.objects.filter(user=user)

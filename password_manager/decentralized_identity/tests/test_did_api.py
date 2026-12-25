@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from unittest.mock import patch
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -140,6 +141,25 @@ class TestSignInAPI(TestCase):
         self.assertIn("access_token", body)
         self.assertIn("refresh_token", body)
         self.assertEqual(body["user"]["username"], self.user.username)
+
+    def test_verify_refuses_an_account_locked_while_it_ran(self):
+        client = APIClient()
+        nonce = client.post(
+            "/api/did/auth/challenge/", {"did_string": self.did}, format="json"
+        ).json()["nonce"]
+
+        def lock_account(user_id):
+            User.objects.filter(pk=user_id).update(is_active=False)
+
+        with patch("auth_module.token_family.lock_sessions", side_effect=lock_account):
+            verify = client.post(
+                "/api/did/auth/verify/",
+                {"did_string": self.did, "nonce": nonce,
+                 "vp_jwt": _sign_vp(self.priv, self.did, nonce)},
+                format="json",
+            )
+        self.assertEqual(verify.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn("access_token", verify.json())
 
     def test_verify_fails_on_bad_signature(self):
         client = APIClient()

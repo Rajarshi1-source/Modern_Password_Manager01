@@ -311,7 +311,7 @@ class VaultKeyReplaceView(APIView):
                 user=user, status=RecoveryWrappedDEK.Status.ACTIVE,
             ).update(status=RecoveryWrappedDEK.Status.REVOKED, revoked_at=now)
             TimeLockedRecovery.objects.filter(user=user, is_active=True).update(is_active=False)
-            revoke_sessions(user, same_second=True)
+            revoke_sessions(user)
             notify_recovery(user, 'vault_key_replaced', request)
             RecoveryAuditLog.objects.create(
                 user=user,
