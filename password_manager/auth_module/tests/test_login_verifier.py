@@ -476,6 +476,21 @@ class RefreshRevocationRaceTests(TestCase):
                 self.assertEqual(refresh(tokens[-1]).status_code, 401)
                 self.assertEqual(refresh(other).status_code, 200)
 
+    def test_sign_out_with_a_token_that_just_expired_ends_its_replacement(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+        for seconds, status in ((30, 200), (90, 401)):
+            with self.subTest(seconds=seconds):
+                old = RefreshToken(_sign_in(self.anon, 'owner', OLD_VERIFIER).json()['refresh'])
+                self.assertEqual(self.anon.post(
+                    '/api/auth/token/refresh/', {'refresh': str(old)}, format='json').status_code, 200)
+                old['exp'] = int(timezone.now().timestamp()) - seconds
+                r = self.anon.post('/api/auth/token/blacklist/', {'refresh': str(old)}, format='json')
+                self.assertEqual(r.status_code, status, r.content)
+                self.assertIs(self._no_live_refresh_tokens(), status == 200)
+                # Only sign-out has the grace.
+                r = self.anon.post('/api/auth/token/refresh/', {'refresh': str(old)}, format='json')
+                self.assertEqual(r.status_code, 401)
+
     def test_only_a_valid_refresh_token_signs_out(self):
         tokens = _sign_in(self.anon, 'owner', OLD_VERIFIER).json()
         for bad in (tokens['access'], tokens['refresh'][:-4] + 'AAAA', 'x'):

@@ -276,7 +276,23 @@ describe('a cookie refresh', () => {
     const refreshed = cookie.refreshAccessTokenViaCookie();
     (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'other') });
     expect(await refreshed).toBeNull();
-    expect(sessionStorage).toHaveLength(0);
+    expect((await import('../utils/authStorage')).isCookieRefused()).toBe(false);
+  });
+
+  it('that refuses another account is remembered even if the storage is full', async () => {
+    const first = cookie.refreshAccessTokenViaCookie();
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    await first;
+    const { setItem } = Storage.prototype;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function set(key, value) {
+      if ((this.getItem(key) ?? '').length < value.length) throw new Error('QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    const second = cookie.refreshAccessTokenViaCookie();
+    (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
+    expect(await second).toBeNull();
+    full.mockRestore();
+    expect((await import('../utils/authStorage')).isCookieRefused()).toBe(true);
   });
 
   it('is possible again after a sign-in that stores its token', async () => {
@@ -347,6 +363,32 @@ describe('a cookie sign-out', () => {
     (await waitFor(LOGOUT)).answer(status);
     expect(await signedOut).toBe(ended);
     expect(store.getAccessToken()).toBeNull();
+  });
+
+  it.each([
+    ['leaves the cookie of another account alone', 200, { access: jwt(2, 'other') }, false],
+    ['ends the cookie session too if it may be its own', 503, {}, true],
+  ])('of a stored sign-in revokes it, and %s', async (_name, status, data, endsCookie) => {
+    store.clearAccessToken();
+    const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+    (await waitFor(REFRESH)).answer(401);
+    await until(() => expect(result.current.isLoading).toBe(false));
+    localStorage.setItem('refreshToken', 'oauth-refresh');
+    const refreshed = cookie.refreshAccessTokenViaCookie(OLD).catch(() => null);
+    (await waitFor(REFRESH, 1)).answer(status, data);
+    expect(await refreshed).toBeNull();
+    const post = vi.spyOn(axios, 'post');
+    await act(async () => {
+      const signedOut = result.current.logout();
+      if (endsCookie) (await waitFor(LOGOUT)).answer(200);
+      expect(await signedOut).toBe(true);
+    });
+    expect(post).toHaveBeenCalledWith('/api/auth/token/blacklist/', { refresh: 'oauth-refresh' }, expect.anything());
+    post.mockRestore();
+    expect(sent.some((r) => r.url === LOGOUT)).toBe(endsCookie);
+    expect(localStorage.getItem('refreshToken')).toBeNull();
+    // Nor does this tab open the other account next.
+    expect((await import('../utils/authStorage')).isCookieRefused()).toBe(!endsCookie);
   });
 
   it('clears the stored tokens at once, and keeps those another tab stores meanwhile', async () => {

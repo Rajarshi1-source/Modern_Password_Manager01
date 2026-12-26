@@ -68,6 +68,10 @@ const withCookieLock = (run, signal) => (
     : run()
 );
 
+// The cookie was last seen to belong to another account than this tab's, which is
+// signed in with stored tokens (OAuth). Its session is not this tab's to end.
+let isOthersCookie = false;
+
 /** The account a JWT names, or null. Only compares tokens; the server verifies them. */
 function userIdOf(token) {
   try {
@@ -107,6 +111,7 @@ export async function loginWithCookie({ username, password, legacy_password }) {
   clearAccessToken(); // a refresh waiting since before this sign-in is not its own
   setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);
   acceptCookie(); // it is this tab's again
+  isOthersCookie = false;
   return { access, user };
 }
 
@@ -160,10 +165,13 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
     // This tab shows, and holds the vault key of, the account it signed in to.
     if (!access || (userId && userIdOf(access) !== userId)) {
       setAccessToken(null);
+      isOthersCookie = Boolean(access);
       if (access && isCookieSession) refuseCookie();
       return null;
     }
     setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);
+    acceptCookie();
+    isOthersCookie = false;
     return access;
   } catch (err) {
     if (signal.aborted) throw new SessionChangedError();
@@ -172,6 +180,7 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
       // Backend already cleared the cookie if it was malformed; the
       // user is logged out.
       setAccessToken(null);
+      isOthersCookie = false;
       return null;
     }
     // Network errors / 5xx bubble — these aren't an
@@ -189,12 +198,17 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
  * cookie. Always clears the in-memory access token, even on network
  * failure — the user wanted to log out and that intent is honoured
  * locally regardless of whether the backend round-trip succeeds.
+ * Another account's cookie is refused instead, so this tab does not open it next.
  *
  * @returns {Promise<boolean>} whether the server confirmed it
  */
 export async function logoutWithCookie() {
   clearAccessToken(); // before the request too: cancels a refresh in flight
   try {
+    if (isOthersCookie) {
+      refuseCookie();
+      return true;
+    }
     await withCookieLock(() => axios.post(
       COOKIE_LOGOUT_URL,
       null,
