@@ -460,6 +460,40 @@ class RefreshRevocationRaceTests(TestCase):
         self.assertEqual(r.status_code, 401, r.content)
         self.assertTrue(self._no_live_refresh_tokens())
 
+    def test_sign_out_ends_the_token_a_refresh_got_first(self):
+        """The app signs out with the token it had before its refresh was answered."""
+        def refresh(token):
+            return self.anon.post('/api/auth/token/refresh/', {'refresh': token}, format='json')
+
+        for rotations in (1, 2):
+            with self.subTest(rotations=rotations):
+                other = _sign_in(self.anon, 'owner', OLD_VERIFIER).json()['refresh']
+                tokens = [_sign_in(self.anon, 'owner', OLD_VERIFIER).json()['refresh']]
+                for _ in range(rotations):
+                    tokens.append(refresh(tokens[-1]).json()['refresh'])
+                r = self.anon.post('/api/auth/token/blacklist/', {'refresh': tokens[-2]}, format='json')
+                self.assertEqual(r.status_code, 200, r.content)
+                self.assertEqual(refresh(tokens[-1]).status_code, 401)
+                self.assertEqual(refresh(other).status_code, 200)
+
+    def test_only_a_valid_refresh_token_signs_out(self):
+        tokens = _sign_in(self.anon, 'owner', OLD_VERIFIER).json()
+        for bad in (tokens['access'], tokens['refresh'][:-4] + 'AAAA', 'x'):
+            r = self.anon.post('/api/auth/token/blacklist/', {'refresh': bad}, format='json')
+            self.assertEqual(r.status_code, 401, r.content)
+        self.assertFalse(self._no_live_refresh_tokens())
+
+    def test_cookie_sign_out_ends_the_token_a_refresh_got_first(self):
+        self.anon.post('/api/auth/cookie/token/', {
+            'username': 'owner', 'password': OLD_VERIFIER}, format='json')
+        before = self.anon.cookies['auth_refresh'].value
+        r = self.anon.post('/api/auth/cookie/token/refresh/', HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertNotEqual(self.anon.cookies['auth_refresh'].value, before)
+        self.anon.cookies['auth_refresh'] = before
+        self.assertEqual(self.anon.post('/api/auth/cookie/token/logout/').status_code, 200)
+        self.assertTrue(self._no_live_refresh_tokens())
+
     def test_cookie_refresh_that_waited_on_a_revocation_is_refused(self):
         signed_in = self.anon.post('/api/auth/cookie/token/', {
             'username': 'owner', 'password': OLD_VERIFIER}, format='json')
@@ -474,7 +508,7 @@ class RefreshRevocationRaceTests(TestCase):
             revoke_sessions(self.user)
             return token
 
-        with patch('auth_module.cookie_auth_view.RefreshToken', side_effect=decode_then_revoke):
+        with patch('auth_module.cookie_auth_view.SessionRefreshToken', side_effect=decode_then_revoke):
             r = self.anon.post('/api/auth/cookie/token/refresh/', HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual(r.status_code, 401, r.content)
         self.assertTrue(self._no_live_refresh_tokens())

@@ -26,9 +26,14 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils import timezone
 from django.utils.functional import cached_property
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.serializers import (
+    TokenBlacklistSerializer,
+    TokenObtainPairSerializer,
+    TokenRefreshSerializer,
+)
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -183,6 +188,63 @@ class FamilyLimitedTokenObtainPairSerializer(TokenObtainPairSerializer):
         return data
 
 
+SESSION_CLAIM = 'sid'
+
+
+class SessionRefreshToken(RefreshToken):
+    """The token every refresh rotates. Its replacements name their session, by
+    the ``jti`` of the token they all descend from, so ``end_session`` finds them."""
+
+    def set_jti(self):
+        replaced = self.payload.get(api_settings.JTI_CLAIM)
+        if replaced:
+            self.payload.setdefault(SESSION_CLAIM, replaced)
+        super().set_jti()
+
+
+class _SignOutToken(RefreshToken):
+    """Verified as usual, but may have been rotated already."""
+
+    def check_blacklist(self):
+        pass
+
+
+def end_session(raw):
+    """Sign out the session of the refresh token ``raw``: blacklist it and the
+    live token it was rotated into. Under the account lock, so a refresh in
+    flight either finishes first (and its new token is found here) or waits and
+    then finds its own blacklisted. Raises TokenError if ``raw`` is not valid."""
+    from rest_framework_simplejwt.token_blacklist.models import (
+        BlacklistedToken,
+        OutstandingToken,
+    )
+    token = _SignOutToken(raw)
+    user_id = token.payload.get(api_settings.USER_ID_CLAIM)
+    session = token.payload.get(SESSION_CLAIM, token[api_settings.JTI_CLAIM])
+    with transaction.atomic():
+        lock_sessions(user_id)
+        token.blacklist()
+        live = OutstandingToken.objects.filter(
+            user_id=user_id, blacklistedtoken__isnull=True, expires_at__gt=timezone.now())
+        BlacklistedToken.objects.bulk_create(
+            [BlacklistedToken(token=row) for row in live
+             if row.jti == session
+             or RefreshToken(row.token, verify=False).payload.get(SESSION_CLAIM) == session],
+            ignore_conflicts=True,
+        )
+
+
+class SessionTokenBlacklistSerializer(TokenBlacklistSerializer):
+    """Sign-out: ends the whole session, not only the token presented.
+
+        'TOKEN_BLACKLIST_SERIALIZER': 'auth_module.token_family.SessionTokenBlacklistSerializer'
+    """
+
+    def validate(self, attrs):
+        end_session(attrs['refresh'])  # TokenError -> the view answers 401
+        return {}
+
+
 class RevocationSafeTokenRefreshSerializer(TokenRefreshSerializer):
     """TokenRefreshSerializer that rotates under the account lock
     ``revoke_sessions`` also takes, re-checking the blacklist once it is
@@ -192,6 +254,8 @@ class RevocationSafeTokenRefreshSerializer(TokenRefreshSerializer):
 
         'TOKEN_REFRESH_SERIALIZER': 'auth_module.token_family.RevocationSafeTokenRefreshSerializer'
     """
+
+    token_class = SessionRefreshToken
 
     def validate(self, attrs):
         refresh = self.token_class(attrs["refresh"])

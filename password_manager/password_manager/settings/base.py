@@ -1106,6 +1106,8 @@ SIMPLE_JWT = {
     'TOKEN_OBTAIN_SERIALIZER': 'auth_module.token_family.FamilyLimitedTokenObtainPairSerializer',
     # Rotates under the account lock a reset or recovery takes (see the class)
     'TOKEN_REFRESH_SERIALIZER': 'auth_module.token_family.RevocationSafeTokenRefreshSerializer',
+    # Sign-out also ends the token a refresh in flight rotated into
+    'TOKEN_BLACKLIST_SERIALIZER': 'auth_module.token_family.SessionTokenBlacklistSerializer',
 }
 
 
