@@ -285,6 +285,16 @@ class EmailResetTests(TestCase):
         r = self.anon.post('/api/auth/token/refresh/', {'refresh': refresh}, format='json')
         self.assertEqual(r.status_code, 401)
 
+    def test_signing_out_ends_only_that_session(self):
+        mine, other = (_sign_in(self.anon, 'owner', OLD_VERIFIER).json()['refresh'] for _ in range(2))
+        # The app may still send its expired access token along.
+        r = self.anon.post('/api/auth/token/blacklist/', {'refresh': mine}, format='json',
+                           HTTP_AUTHORIZATION='Bearer expired')
+        self.assertEqual(r.status_code, 200)
+        for refresh, status in ((mine, 401), (other, 200)):
+            r = self.anon.post('/api/auth/token/refresh/', {'refresh': refresh}, format='json')
+            self.assertEqual(r.status_code, status)
+
     def test_the_reset_ends_an_access_token_of_the_same_second(self):
         from rest_framework_simplejwt.tokens import AccessToken
         me = '/api/auth/me/'

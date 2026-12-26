@@ -17,7 +17,9 @@ test('signing out hides the vault at once, then shows the sign-in form', async (
   await page.locator('.logout-btn').click();
   await expect(page.getByText('Signing out...')).toBeVisible();
   await expect(page.locator('.logout-btn')).toHaveCount(0);
+  const signedOut = page.waitForResponse(/\/api\/auth\/(token\/blacklist|cookie\/token\/logout)\/$/);
   answer();
+  expect((await signedOut).status()).toBe(200);
   await expect(page.locator('#login-email')).toBeVisible();
   expect(errors).toEqual([]);
 });
