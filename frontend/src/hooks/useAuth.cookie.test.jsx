@@ -391,6 +391,30 @@ describe('a cookie sign-out', () => {
     expect((await import('../utils/authStorage')).isCookieRefused()).toBe(!endsCookie);
   });
 
+  it.each([
+    ['leaves the stored sign-in of another account alone', 2, false],
+    ['ends a stored sign-in to its own account too', 1, true],
+  ])('%s', async (_name, userId, endsStored) => {
+    store.clearAccessToken();
+    const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+    (await waitFor(REFRESH)).answer(200, { access: jwt(userId, 'cookie') });
+    await until(() => expect(result.current.isAuthenticated).toBe(true));
+    localStorage.setItem('refreshToken', OLD); // account 1, signed in to in another tab
+    const post = vi.spyOn(axios, 'post');
+    await act(async () => {
+      const signedOut = result.current.logout();
+      (await waitFor(LOGOUT)).answer(200);
+      expect(await signedOut).toBe(true);
+    });
+    expect(post.mock.calls.some(([url]) => url === '/api/auth/token/blacklist/')).toBe(endsStored);
+    post.mockRestore();
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(store.getAccessToken()).toBeNull();
+    expect(localStorage.getItem('refreshToken')).toBe(endsStored ? null : OLD);
+    // A reload must not open the other tab's account here.
+    expect((await import('../utils/authStorage')).isCookieRefused()).toBe(!endsStored);
+  });
+
   it('clears the stored tokens at once, and keeps those another tab stores meanwhile', async () => {
     const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
     (await waitFor(REFRESH)).answer(200, { access: FRESH });

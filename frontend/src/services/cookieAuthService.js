@@ -73,7 +73,7 @@ const withCookieLock = (run, signal) => (
 let isOthersCookie = false;
 
 /** The account a JWT names, or null. Only compares tokens; the server verifies them. */
-function userIdOf(token) {
+export function userIdOf(token) {
   try {
     const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
     return String(JSON.parse(atob(payload)).user_id);

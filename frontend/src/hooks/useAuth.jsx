@@ -43,12 +43,13 @@ import {
   refreshAccessTokenViaCookie,
   logoutWithCookie,
   SessionChangedError,
+  userIdOf,
 } from '../services/cookieAuthService';
 import {
   getAccessToken as getInMemoryAccessToken,
   clearAccessToken,
 } from '../services/tokenStore';
-import { setSessionToken, clearStoredTokens, isCookieRefused } from '../utils/authStorage';
+import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -659,11 +660,20 @@ export const AuthProvider = ({ children }) => {
         //
         // localStorage goes first: the request can wait for another tab, and
         // tokens stored by then are from a later sign-in there. An OAuth sign-in
-        // is a stored one in this mode too, so its session is ended as well.
+        // is a stored one in this mode too, so its session is ended as well. One
+        // to another account than this tab's cookie session is another tab's: it
+        // stays, and this tab does not open it next.
         let refreshToken = null;
         try {
           refreshToken = storage.getRefreshToken();
-          storage.clearAll();
+          const mine = userIdOf(getInMemoryAccessToken());
+          const stored = userIdOf(refreshToken);
+          if (mine && stored && stored !== mine) {
+            refreshToken = null;
+            refuseCookie();
+          } else {
+            storage.clearAll();
+          }
         } catch { /* the server must still end the session */ }
         [ended] = await Promise.all([logoutWithCookie(), revokeStoredSession(refreshToken)]);
       } else {
@@ -682,7 +692,7 @@ export const AuthProvider = ({ children }) => {
       // silently logs them back in. Codex P2 #2 on PR #246
       // follow-up caught this — logout must be the same idempotent
       // "wipe ALL credential surfaces" in both modes.
-      // (Cookie mode did it above, before the request.)
+      // (Cookie mode did it above, before the request, for its own account's.)
       if (!USE_COOKIE_AUTH) storage.clearAll();
       // Clear any default Authorization header that OAuth flows may have set;
       // leaving it behind would cause the next request to carry a stale token
