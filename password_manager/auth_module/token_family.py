@@ -21,6 +21,8 @@ Usage:
 """
 
 import logging
+from copy import copy
+from datetime import timedelta
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -203,7 +205,14 @@ class SessionRefreshToken(RefreshToken):
 
 
 class _SignOutToken(RefreshToken):
-    """Verified as usual, but may have been rotated already."""
+    """Verified as usual, but may have been rotated already, or have expired in
+    the last minute: a refresh in flight can still have got a live token for it."""
+
+    @property
+    def token_backend(self):
+        backend = copy(super().token_backend)
+        backend.leeway = timedelta(minutes=1)
+        return backend
 
     def check_blacklist(self):
         pass

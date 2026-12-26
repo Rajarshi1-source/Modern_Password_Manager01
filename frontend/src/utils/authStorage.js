@@ -38,8 +38,15 @@ const REFRESH_TOKEN_KEY = 'refreshToken';
 // The cookie itself is another tab's session, and stays.
 const COOKIE_REFUSED_KEY = 'cookieAccountRefused';
 export const refuseCookie = () => sessionStorage.setItem(COOKIE_REFUSED_KEY, '1');
-export const acceptCookie = () => sessionStorage.removeItem(COOKIE_REFUSED_KEY);
-export const isCookieRefused = () => sessionStorage.getItem(COOKIE_REFUSED_KEY) !== null;
+// Written, not removed: it keeps the space, so a later refusal fits in full storage.
+export const acceptCookie = () => {
+  try {
+    sessionStorage.setItem(COOKIE_REFUSED_KEY, '0');
+  } catch {
+    sessionStorage.removeItem(COOKIE_REFUSED_KEY);
+  }
+};
+export const isCookieRefused = () => sessionStorage.getItem(COOKIE_REFUSED_KEY) === '1';
 
 /**
  * Persist the JWT access token under exactly one localStorage key, clearing the

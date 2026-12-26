@@ -200,6 +200,18 @@ const refreshAccessToken = async () => {
   }
 };
 
+/** Best effort: ends the session of a stored refresh token on the server. */
+const revokeStoredSession = async (refreshToken) => {
+  if (!refreshToken) return;
+  try {
+    await axios.post('/api/auth/token/blacklist/', {
+      refresh: refreshToken
+    }, { timeout: 30000 }); // App.jsx shows only "Signing out..." meanwhile
+  } catch (error) {
+    console.warn('Token blacklist failed:', error);
+  }
+};
+
 // ==============================================================================
 // AXIOS INTERCEPTORS
 // ==============================================================================
@@ -646,24 +658,16 @@ export const AuthProvider = ({ children }) => {
         // clears the in-memory access token via tokenStore.
         //
         // localStorage goes first: the request can wait for another tab, and
-        // tokens stored by then are from a later sign-in there.
+        // tokens stored by then are from a later sign-in there. An OAuth sign-in
+        // is a stored one in this mode too, so its session is ended as well.
+        let refreshToken = null;
         try {
+          refreshToken = storage.getRefreshToken();
           storage.clearAll();
         } catch { /* the server must still end the session */ }
-        ended = await logoutWithCookie();
+        [ended] = await Promise.all([logoutWithCookie(), revokeStoredSession(refreshToken)]);
       } else {
-        const refreshToken = storage.getRefreshToken();
-
-        if (refreshToken) {
-          // Optional: Call backend logout endpoint to blacklist refresh token
-          try {
-            await axios.post('/api/auth/token/blacklist/', {
-              refresh: refreshToken
-            }, { timeout: 30000 }); // App.jsx shows only "Signing out..." meanwhile
-          } catch (error) {
-            console.warn('Token blacklist failed:', error);
-          }
-        }
+        await revokeStoredSession(storage.getRefreshToken());
       }
     } catch (error) {
       console.error('Logout error:', error);
