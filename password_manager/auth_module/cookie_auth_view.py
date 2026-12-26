@@ -78,9 +78,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.settings import api_settings
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from .login_verifier import lock_sessions
+from .token_family import SessionRefreshToken, end_session
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +250,7 @@ class CookieTokenRefreshView(APIView):
             )
 
         try:
-            refresh = RefreshToken(raw_refresh)
+            refresh = SessionRefreshToken(raw_refresh)
         except TokenError as token_err:
             # Treat any decode/validation failure as "not authenticated"
             # and respond 401. We DO NOT clear the cookie on a
@@ -363,7 +363,7 @@ class CookieTokenRefreshView(APIView):
 
 
 class CookieTokenLogoutView(APIView):
-    """POST → blacklists the refresh token (if installed) and clears the cookie.
+    """POST → ends the refresh token's session and clears the cookie.
 
     Idempotent: calling logout with no cookie returns 200. Calling it
     with a malformed cookie still clears the cookie and returns 200 —
@@ -382,11 +382,7 @@ class CookieTokenLogoutView(APIView):
         raw_refresh = _read_refresh_cookie(request)
         if raw_refresh:
             try:
-                refresh = RefreshToken(raw_refresh)
-                try:
-                    refresh.blacklist()
-                except AttributeError:
-                    pass  # blacklist app not installed
+                end_session(raw_refresh)
             except TokenError:
                 # Malformed cookie — just clear it.
                 pass

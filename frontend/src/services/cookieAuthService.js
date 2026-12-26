@@ -131,24 +131,30 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
   const userId = userIdOf(current);
   // A stored sign-in goes on without the cookie; this tab then has nothing to refuse.
   const isCookieSession = getAccessToken() !== null;
-  // Stops the refresh when the session ends or time is up, waiting for the lock included.
+  // Stops the refresh when the session ends, or the wait for the lock takes too long.
   const stop = new AbortController();
   const end = () => stop.abort();
   signal.addEventListener('abort', end);
   const timer = setTimeout(end, TIMEOUT_MS);
   try {
-    const resp = await withCookieLock(() => axios.post(
-      COOKIE_REFRESH_URL,
-      null,
-      {
-        withCredentials: true,
-        headers: _commonHeaders,
-        signal: stop.signal,
-        // Don't let an interceptor recursively trigger a refresh on
-        // the refresh call itself. Callers that wire up an axios
-        // interceptor should skip `config.url === COOKIE_REFRESH_URL`.
-      },
-    ), stop.signal);
+    const resp = await withCookieLock(() => {
+      // The request has its own limit: cut short by the wait, it could lose the
+      // new cookie after the server has replaced the old one.
+      clearTimeout(timer);
+      return axios.post(
+        COOKIE_REFRESH_URL,
+        null,
+        {
+          withCredentials: true,
+          headers: _commonHeaders,
+          signal: stop.signal,
+          timeout: TIMEOUT_MS,
+          // Don't let an interceptor recursively trigger a refresh on
+          // the refresh call itself. Callers that wire up an axios
+          // interceptor should skip `config.url === COOKIE_REFRESH_URL`.
+        },
+      );
+    }, stop.signal);
     if (signal.aborted) throw new SessionChangedError();
     const { access } = resp.data || {};
     // This tab shows, and holds the vault key of, the account it signed in to.

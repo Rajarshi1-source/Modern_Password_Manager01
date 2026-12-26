@@ -22,7 +22,10 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from auth_module.login_verifier import access_token_revoked, revoke_sessions
 from auth_module.token_family import (
     FamilyLimitedTokenObtainPairSerializer,
+    RevocationSafeTokenRefreshSerializer,
+    SessionRefreshToken,
     aenforce_token_family_limit,
+    end_session,
     enforce_token_family_limit,
     issue_sign_in_token,
 )
@@ -330,6 +333,40 @@ class SignInDuringRevocationTests(TransactionTestCase):
         other.join(timeout=10)
         self.assertEqual(errors, [])
         return access
+
+    def test_sign_out_waits_for_a_refresh_and_ends_its_new_token(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        raw = str(issue_sign_in_token(self.user))
+        rotating, resume = threading.Event(), threading.Event()
+        errors = []
+        blacklist = SessionRefreshToken.blacklist
+
+        def paused(token):
+            rotating.set()  # its own token passed the checks and is not blacklisted yet
+            if not resume.wait(timeout=10):
+                raise RuntimeError('the sign-out never started')
+            return blacklist(token)
+
+        def refresh():
+            try:
+                RevocationSafeTokenRefreshSerializer(
+                    data={'refresh': raw}).is_valid(raise_exception=True)
+            except Exception as exc:  # noqa: BLE001 - surfaced below
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        with patch.object(SessionRefreshToken, 'blacklist', paused):
+            other = threading.Thread(target=refresh)
+            other.start()
+            self.assertTrue(rotating.wait(timeout=10), errors)
+            threading.Timer(0.5, resume.set).start()
+            end_session(raw)
+            other.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertEqual(OutstandingToken.objects.filter(user=self.user).count(), 2)
+        self.assertEqual(live_ids(self.user), [])
 
     def test_sign_in_waits_for_a_reset_and_is_refused(self):
         self.assertIsNone(self._sign_in_while_open(self._reset))

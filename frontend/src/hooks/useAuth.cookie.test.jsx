@@ -55,7 +55,7 @@ beforeEach(async () => {
     };
     const cancelled = () => reject(new AxiosError('cancelled', 'ERR_CANCELED', config));
     config.signal?.addEventListener('abort', cancelled);
-    if ([LOGIN, REFRESH, LOGOUT].includes(config.url)) sent.push({ url: config.url, answer });
+    if ([LOGIN, REFRESH, LOGOUT].includes(config.url)) sent.push({ url: config.url, timeout: config.timeout, answer });
     else answer(config.headers.Authorization === `Bearer ${OLD}` ? 401 : 200);
   });
   vi.stubEnv('VITE_USE_COOKIE_AUTH', 'true');
@@ -121,6 +121,25 @@ describe('a cookie refresh', () => {
     release();
     await settled();
     expect(sent).toEqual([]);
+  });
+
+  it('has its full time once the wait for another tab is over', async () => {
+    let release;
+    navigator.locks.request('auth-refresh-cookie', {}, () => new Promise((r) => { release = r; }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let refreshed;
+    try {
+      refreshed = cookie.refreshAccessTokenViaCookie().catch((err) => err);
+      await vi.advanceTimersByTimeAsync(29000);
+      release();
+      await vi.advanceTimersByTimeAsync(29000);
+    } finally {
+      vi.useRealTimers();
+    }
+    const request = await waitFor(REFRESH);
+    expect(request.timeout).toBe(30000);
+    request.answer(200, { access: FRESH });
+    expect(await refreshed).toBe(FRESH);
   });
 
   it('leaves the session signed in to since alone', async () => {
