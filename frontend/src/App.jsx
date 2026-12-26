@@ -1915,7 +1915,13 @@ function App() {
       }
 
       // Use JWT logout from useAuth hook
-      await authLogout();
+      if (await authLogout() === false) {
+        toast.error(
+          'The server did not confirm the sign-out, so this browser may still be signed in. '
+          + 'Reload the page, and sign out again if it opens your account.',
+          { id: 'sign-out-unconfirmed', duration: 30000 },
+        );
+      }
 
       // The only way back to `handleLogin` in this tab is through here, so
       // this is also where a stale `vaultV3Degraded` flag from an earlier

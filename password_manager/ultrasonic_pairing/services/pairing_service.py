@@ -416,21 +416,29 @@ def enroll_device(
         )
 
     # Any other error leaves the session undelivered, so it can be retried.
-    try:
-        refresh = issue_sign_in_token(
-            session.initiator,
-            device_pairing_session=str(session.id),
-            device_fingerprint=(fingerprint or {}).get('hash', ''),
-        )
-    except AuthenticationFailed as exc:
-        raise PairingError(
-            'account_unavailable', 'the account cannot be signed in to',
-            http_status_code=http_status.HTTP_403_FORBIDDEN,
-        ) from exc
+    with transaction.atomic():
+        try:
+            refresh = issue_sign_in_token(
+                session.initiator,
+                device_pairing_session=str(session.id),
+                device_fingerprint=(fingerprint or {}).get('hash', ''),
+            )
+        except AuthenticationFailed as exc:
+            raise PairingError(
+                'account_unavailable', 'the account cannot be signed in to',
+                http_status_code=http_status.HTTP_403_FORBIDDEN,
+            ) from exc
 
-    session.status = PairingStatus.DELIVERED
-    session.completed_at = timezone.now()
-    session.save(update_fields=['status', 'completed_at'])
+        # Issuing can wait for the account lock. A pairing that expired or was
+        # used meanwhile gets no device: raising rolls the token back too.
+        now = timezone.now()
+        if not PairingSession.objects.filter(
+                id=session.id, status=PairingStatus.CONFIRMED, expires_at__gt=now,
+        ).update(status=PairingStatus.DELIVERED, completed_at=now):
+            raise PairingError(
+                'invalid_state', 'the pairing has expired or was already used',
+                http_status_code=http_status.HTTP_409_CONFLICT,
+            )
     _log(session, 'enroll_device', actor=user, ip=ip, user_agent=user_agent,
          detail=(fingerprint or {}).get('hash', '')[:64])
     return {

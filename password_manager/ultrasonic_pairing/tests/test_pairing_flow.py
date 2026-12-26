@@ -17,6 +17,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from ultrasonic_pairing.models import (
@@ -161,6 +162,22 @@ class EnrollDeviceTest(TestCase):
             with self.assertRaises(RuntimeError):
                 ps.enroll_device(**self.request)
         self.assertTrue(ps.enroll_device(**self.request)['device_refresh_token'])
+
+    def test_a_pairing_that_ends_while_issuing_waits_gets_no_device(self):
+        pairing = PairingSession.objects.filter(pk=self.request['session_id'])
+        for change in ({'status': PairingStatus.EXPIRED},
+                       {'status': PairingStatus.DELIVERED},
+                       {'expires_at': timezone.now()}):
+            with self.subTest(change):
+                pairing.update(status=PairingStatus.CONFIRMED,
+                               expires_at=timezone.now() + timedelta(seconds=60))
+                with mock.patch('auth_module.token_family.lock_sessions',
+                                side_effect=lambda _pk: pairing.update(**change)):
+                    with self.assertRaises(ps.PairingError) as cm:
+                        ps.enroll_device(**self.request)
+                self.assertEqual(cm.exception.code, 'invalid_state')
+                self.assertFalse(OutstandingToken.objects.filter(user=self.alice).exists())
+                self.assertIsNone(pairing.get().completed_at)
 
 
 @override_settings(ULTRASONIC_PAIRING_ENABLED=True, PAIRING_SESSION_TTL_SECONDS=120)

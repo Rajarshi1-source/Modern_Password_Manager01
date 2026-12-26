@@ -43,6 +43,7 @@ import {
   refreshAccessTokenViaCookie,
   logoutWithCookie,
   SessionChangedError,
+  takeCookieRefusal,
 } from '../services/cookieAuthService';
 import {
   getAccessToken as getInMemoryAccessToken,
@@ -63,6 +64,9 @@ import { signInWithVerifier } from '../services/loginVerifier';
 // setting VITE_USE_COOKIE_AUTH=true in the environment.
 const USE_COOKIE_AUTH =
   (import.meta.env.VITE_USE_COOKIE_AUTH || '').toString().toLowerCase() === 'true';
+
+// Read once per page load: StrictMode runs the start-up effect twice.
+const COOKIE_REFUSED = USE_COOKIE_AUTH && takeCookieRefusal();
 
 // ==============================================================================
 // AUTH CONTEXT
@@ -133,6 +137,10 @@ const onTokenRefreshed = (newAccessToken) => {
 };
 
 const refreshAccessToken = async () => {
+  // Read before any wait: a token stored later is from another sign-in, and must
+  // not answer the requests of this one.
+  const refreshToken = storage.getRefreshToken();
+
   // Cookie-flow path: the refresh token is in an HttpOnly cookie the
   // browser sends automatically; the SPA never sees the refresh
   // token. cookieAuthService writes the new access token into
@@ -167,7 +175,7 @@ const refreshAccessToken = async () => {
     // be in localStorage from a pre-flag session — try it.
   }
 
-  const refreshToken = storage.getRefreshToken();
+  if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
 
   if (!refreshToken) {
     throw new Error('No refresh token available');
@@ -439,7 +447,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem(LEGACY_USER_KEY);
 
       // ─── Cookie path ──────────────────────────────────────────
-      if (USE_COOKIE_AUTH) {
+      if (USE_COOKIE_AUTH && !COOKIE_REFUSED) {
         try {
           // Only the token the path below can sign in with outranks the cookie: an
           // OAuth sign-in stores it and reloads. The older `token` key is not read there.
@@ -621,8 +629,11 @@ export const AuthProvider = ({ children }) => {
   
   /**
    * Logout and clear tokens
+   *
+   * @returns {Promise<boolean>} false if the cookie session may still be open
    */
   const logout = useCallback(async () => {
+    let ended = true;
     try {
       if (USE_COOKIE_AUTH) {
         // logoutWithCookie hits /api/auth/cookie/token/logout/ which
@@ -633,7 +644,7 @@ export const AuthProvider = ({ children }) => {
         // localStorage goes first: the request can wait for another tab, and
         // tokens stored by then are from a later sign-in there.
         storage.clearAll();
-        await logoutWithCookie();
+        ended = await logoutWithCookie();
       } else {
         const refreshToken = storage.getRefreshToken();
 
@@ -672,6 +683,7 @@ export const AuthProvider = ({ children }) => {
       setUser(null);
       setIsAuthenticated(false);
     }
+    return ended;
   }, []);
   
   /**
