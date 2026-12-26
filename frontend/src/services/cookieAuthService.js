@@ -119,11 +119,13 @@ export async function loginWithCookie({ username, password, legacy_password }) {
  * 401 (the expected unauthenticated path). Throws SessionChangedError
  * if this tab's session ended meanwhile.
  *
+ * @param {string | null} [current] - a token of the account this tab is signed in
+ *   to; null when it is signed in to none yet, and takes the cookie's.
  * @returns {Promise<string | null>} the new access token, or null
  */
-export async function refreshAccessTokenViaCookie() {
+export async function refreshAccessTokenViaCookie(current = authHeader().Authorization) {
   const signal = sessionSignal();
-  const userId = userIdOf(authHeader().Authorization);
+  const userId = userIdOf(current);
   // Stops the refresh when the session ends or time is up, waiting for the lock included.
   const stop = new AbortController();
   const end = () => stop.abort();

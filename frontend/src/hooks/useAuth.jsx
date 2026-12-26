@@ -441,7 +441,9 @@ export const AuthProvider = ({ children }) => {
       // ─── Cookie path ──────────────────────────────────────────
       if (USE_COOKIE_AUTH) {
         try {
-          const access = await refreshAccessTokenViaCookie();
+          // Only the token the path below can sign in with outranks the cookie: an
+          // OAuth sign-in stores it and reloads. The older `token` key is not read there.
+          const access = await refreshAccessTokenViaCookie(storage.getAccessToken());
           if (cancelled) return;
           if (access) {
             const meRes = await hydrateUserFromMe();
@@ -627,6 +629,10 @@ export const AuthProvider = ({ children }) => {
         // blacklists the refresh token (when the SimpleJWT blacklist
         // app is installed) and clears the HttpOnly cookie. It also
         // clears the in-memory access token via tokenStore.
+        //
+        // localStorage goes first: the request can wait for another tab, and
+        // tokens stored by then are from a later sign-in there.
+        storage.clearAll();
         await logoutWithCookie();
       } else {
         const refreshToken = storage.getRefreshToken();
@@ -655,7 +661,8 @@ export const AuthProvider = ({ children }) => {
       // silently logs them back in. Codex P2 #2 on PR #246
       // follow-up caught this — logout must be the same idempotent
       // "wipe ALL credential surfaces" in both modes.
-      storage.clearAll();
+      // (Cookie mode did it above, before the request.)
+      if (!USE_COOKIE_AUTH) storage.clearAll();
       // Clear any default Authorization header that OAuth flows may have set;
       // leaving it behind would cause the next request to carry a stale token
       // that is no longer in storage.

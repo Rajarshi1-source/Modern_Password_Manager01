@@ -1443,6 +1443,7 @@ function App() {
     }
    }, [formData, user]);
 
+  const signOutCount = useRef(0);
   const handleLogin = useCallback(async (loginData) => {
     try {
       // OAuth path — social login has already produced tokens. Persist them
@@ -1514,6 +1515,11 @@ function App() {
         allowLegacyMigration: Boolean(loginData.allowLegacyMigration),
       });
 
+      // The rest takes seconds. Once the user signs out it must stop: it would open
+      // the vault again, or use this password in the next account's session.
+      const signOutsBefore = signOutCount.current;
+      const signedOut = () => signOutCount.current !== signOutsBefore;
+
       // Bootstrap an in-memory vault encryption key derived from the master
       // password so the "Add Password" form can store ciphertext instead of
       // plaintext JSON. The password is not persisted anywhere.
@@ -1525,6 +1531,7 @@ function App() {
       } catch (cryptoErr) {
         console.warn('Failed to initialize session vault key:', cryptoErr);
       }
+      if (signedOut()) return;
 
       // Layered Recovery Mesh (Unit 15) — additionally bootstrap the v3
       // wrapped-DEK session. If the user has never been enrolled in v3
@@ -1581,6 +1588,7 @@ function App() {
             legacyMigrationModule = await import(
               './services/legacyVaultMigration'
             );
+            if (signedOut()) return;
             const migResult = await legacyMigrationModule
               .migrateLegacyUserToWrappedDEK(
                 loginData.password,
@@ -1630,6 +1638,7 @@ function App() {
           console.warn('v3 wrapped-DEK unlock failed (transient):', v3Err);
         }
       }
+      if (signedOut()) return;
 
       // Round-2 review fix: `login()` above sets `isAuthenticated` true
       // BEFORE this function reaches the v2/v3 bootstrap above it -- so the
@@ -1865,6 +1874,7 @@ function App() {
   }, [setError, handleLogin]);
 
   const handleLogout = useCallback(async () => {
+    signOutCount.current += 1; // stops a sign-in still opening the vault
     // At once: the vault screens go, with the decrypted items they cached, before
     // the keys do. Clearing the keys also ends a decoy session, which must not
     // bring up the real vault's rows while the request below waits.
