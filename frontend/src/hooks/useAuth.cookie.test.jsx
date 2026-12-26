@@ -206,10 +206,63 @@ describe('a cookie refresh', () => {
     expect(localStorage.getItem('refreshToken')).toBe('oauth-refresh');
   });
 
+  describe('when the page opens', () => {
+    const open = async (key) => {
+      store.clearAccessToken();
+      localStorage.setItem(key, OLD);
+      const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+      (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'cookie') });
+      return result;
+    };
+
+    it('signs in to the account of the cookie, whatever an unused `token` says', async () => {
+      const result = await open('token');
+      await until(() => expect(result.current.isAuthenticated).toBe(true));
+      expect(store.getAccessToken()).toBe(jwt(2, 'cookie'));
+    });
+
+    it('leaves a sign-in stored since the cookie was set in place', async () => {
+      const result = await open('accessToken');
+      await waitFor(REFRESH, 1); // OLD is answered with a 401
+      expect(store.getAccessToken()).toBeNull();
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(localStorage.getItem('accessToken')).toBe(OLD);
+    });
+  });
+
+  it('for another account is refused by a tab signed in through OAuth', async () => {
+    store.clearAccessToken();
+    localStorage.setItem('token', OLD);
+    const refreshed = cookie.refreshAccessTokenViaCookie();
+    (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'cookie') });
+    expect(await refreshed).toBeNull();
+    expect(store.getAccessToken()).toBeNull();
+  });
+
   it('works where the browser has no locks', async () => {
     vi.stubGlobal('navigator', {});
     const refreshed = cookie.refreshAccessTokenViaCookie();
     (await waitFor(REFRESH)).answer(200, { access: FRESH });
     expect(await refreshed).toBe(FRESH);
+  });
+});
+
+describe('a cookie sign-out', () => {
+  it('clears the stored tokens at once, and keeps those another tab stores meanwhile', async () => {
+    const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    await until(() => expect(result.current.isAuthenticated).toBe(true));
+    localStorage.setItem('refreshToken', 'before-the-cookie');
+    await act(async () => {
+      const signedOut = result.current.logout();
+      expect(localStorage.getItem('refreshToken')).toBeNull();
+      const request = await waitFor(LOGOUT);
+      localStorage.setItem('refreshToken', 'oauth-refresh');
+      request.answer(200);
+      await signedOut;
+    });
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(store.getAccessToken()).toBeNull();
+    expect(localStorage.getItem('refreshToken')).toBe('oauth-refresh');
   });
 });
