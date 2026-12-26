@@ -364,6 +364,8 @@ class RecoveryNotice(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='recovery_notices')
     event = models.CharField(max_length=32, choices=EVENTS)
     created_at = models.DateTimeField(default=timezone.now)
+    # When the event happened, which an outage can put well before created_at.
+    occurred_at = models.DateTimeField(null=True, blank=True)
     cancel_until = models.DateTimeField()
     cancel_token_hash = models.CharField(max_length=64, unique=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
@@ -386,6 +388,31 @@ class RecoveryNotice(models.Model):
 
     def __str__(self):
         return f"{self.event} notice for {self.user.username}"
+
+
+class PendingRecoveryNotice(models.Model):
+    """Outbox of recovery notices: written in the transaction of the account
+    change it reports, so a crash or a broker outage after the commit cannot
+    lose the notice. Deleted once the notice is written and emailed (see
+    ``deliver_pending_notice`` in ``auth_module/recovery_notice.py``). Holds no
+    secret: the cancel token does not exist until delivery."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+    event = models.CharField(max_length=32, choices=RecoveryNotice.EVENTS)
+    occurred_at = models.DateTimeField(default=timezone.now)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=512, blank=True, default='')
+    recovery_factor = models.ForeignKey('RecoveryWrappedDEK', null=True, blank=True,
+                                        on_delete=models.SET_NULL, related_name='+')
+    # Set in the commit that writes the notice; from then on only the email is left.
+    notice = models.ForeignKey(RecoveryNotice, null=True, blank=True,
+                               on_delete=models.CASCADE, related_name='+')
+    attempts = models.PositiveIntegerField(default=0)
+    # Also the lease of the worker delivering it: nobody else takes it until then.
+    next_attempt_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    def __str__(self):
+        return f"Pending {self.event} notice {self.id}"
 
 
 class PushAuth(models.Model):

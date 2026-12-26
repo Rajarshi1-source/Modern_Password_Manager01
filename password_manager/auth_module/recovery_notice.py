@@ -19,12 +19,20 @@ notify on authenticator changes). Following the link
   server cannot give the vault back: the owner opens it again with a recovery
   factor of their own.
 
-Only SHA-256 of the link's token is stored. Anonymous endpoints enqueue the
-notice through a task (``send_recovery_notice``) so neither their response
-nor its timing depends on whether the account exists.
+Only SHA-256 of the link's token is stored.
+
+``notify`` writes a ``PendingRecoveryNotice`` in the transaction of the change
+it reports; a task delivers it after the commit, and a periodic one
+(``drain_pending_recovery_notices``) delivers what the first did not. Endpoints
+that anyone can call to start a recovery (password reset, passkey and guardian
+initiate) write no row: they change nothing on the account, and a row for real
+accounts only would show in their timing. They enqueue the same task for every
+request instead, so neither their response nor its timing depends on whether
+the account exists.
 """
 
 import hashlib
+import ipaddress
 import logging
 import secrets
 from concurrent.futures import ThreadPoolExecutor
@@ -39,9 +47,13 @@ logger = logging.getLogger(__name__)
 
 CANCEL_WINDOW = timedelta(hours=72)
 
-# A notice can be recorded after the recovery it reports, by this much at most
-# in practice; factors enrolled in that gap count as enrolled after the recovery.
+# A notice can be recorded after the recovery it reports. For one that does not say
+# when that was, factors enrolled this long before it count as enrolled after it.
 NOTICE_LAG = timedelta(hours=1)
+
+# How long one worker has to deliver a pending notice before another may take
+# it. Longer than the hard time limit of a task (password_manager/celery.py).
+DELIVERY_LEASE = timedelta(minutes=15)
 
 # Created without threads; it starts them on first use, in the serving process.
 _fallback_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='recovery-notice')
@@ -90,6 +102,18 @@ def _cancel_effect(event):
     return 'it stops the recovery in progress'
 
 
+def _cancel_link(token):
+    return f"{settings.FRONTEND_URL.rstrip('/')}/recovery/cancel?notice={token}"
+
+
+def _superseded(user, occurred_at):
+    """True if support has unlocked the account since ``occurred_at``."""
+    from .quantum_recovery_models import RecoveryAuditLog
+
+    return occurred_at is not None and RecoveryAuditLog.objects.filter(
+        user=user, event_type='account_unlocked', timestamp__gt=occurred_at).exists()
+
+
 def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
                   recovery_factor_id=None, occurred_at=None):
     """Record the notice and email the cancel link. Returns the notice, with
@@ -100,7 +124,6 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
     support has unlocked the account since, the link is spent from the start:
     the unlock ended every older link, and this one is older too."""
     from .models import RecoveryNotice
-    from .quantum_recovery_models import RecoveryAuditLog
 
     token = secrets.token_urlsafe(32)
     # Under the account lock support's unlock takes before it ends the older
@@ -111,30 +134,41 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
             from .login_verifier import lock_sessions
             lock_sessions(user.pk)
         now = timezone.now()
-        superseded = occurred_at is not None and RecoveryAuditLog.objects.filter(
-            user=user, event_type='account_unlocked', timestamp__gt=occurred_at).exists()
+        superseded = _superseded(user, occurred_at)
         notice = RecoveryNotice.objects.create(
-            user=user, event=event, created_at=now,
+            user=user, event=event, created_at=now, occurred_at=occurred_at,
             cancel_until=now if superseded else now + CANCEL_WINDOW,
             cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
             user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
         )
-    link = f"{settings.FRONTEND_URL.rstrip('/')}/recovery/cancel?notice={token}"
-    notice.cancel_link = link
-    if not send_email:
-        return notice
-    hours = int(CANCEL_WINDOW.total_seconds() // 3600)
+    notice.cancel_link = _cancel_link(token)
+    if send_email:
+        _email_notice(notice, superseded)
+    return notice
+
+
+def _email_notice(notice, superseded):
+    """Email ``notice`` with ``notice.cancel_link``. True if it was sent."""
+    user, event, ip_address = notice.user, notice.event, notice.ip_address
+    # The minute allows for the time since the link was made.
+    hours = int((notice.cancel_until - timezone.now() + timedelta(minutes=1)).total_seconds() // 3600)
+    when = notice.occurred_at or notice.created_at
     body = (
-        f"{_DESCRIPTIONS[event]} on your account at {now:%Y-%m-%d %H:%M} UTC"
+        f"{_DESCRIPTIONS[event]} on your account at {when:%Y-%m-%d %H:%M} UTC"
         f"{f' from {ip_address}' if ip_address else ''}.\n\n"
-        "If this was you, you need do nothing.\n\n"
-        f"If this was NOT you, open this link within {hours} hours: {link}\n"
-        f"Following it, {_cancel_effect(event)}."
     )
     if superseded:
         body = (
             f"{_DESCRIPTIONS[event]} on your account before support restored it.\n\n"
             "If this was NOT you, contact support."
+        )
+    elif hours < 1:
+        body += "If this was NOT you, contact support."
+    else:
+        body += (
+            "If this was you, you need do nothing.\n\n"
+            f"If this was NOT you, open this link within {hours} hours: {notice.cancel_link}\n"
+            f"Following it, {_cancel_effect(event)}."
         )
     if event == 'account_unlocked':
         body += ('\n\nWhoever caused the lock may have read your vault. After you sign in, '
@@ -148,12 +182,24 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
         notice.save(update_fields=['email_sent'])
     else:
         logger.warning('Recovery notice %s not delivered by email', notice.id)
-    return notice
+    return bool(sent)
+
+
+def _storable_ip(value):
+    """``value`` if the database takes it as an address, else None: the row is
+    written with the account change, which a bad address must not undo."""
+    try:
+        return None if '%' in value else str(ipaddress.ip_address(value))
+    except (TypeError, ValueError):
+        return None
 
 
 def notify(user, event, request=None, recovery_factor_id=None):
-    """Queue a notice for ``user`` once the current transaction commits."""
-    from .tasks import send_recovery_notice
+    """Record in the current transaction that ``user`` is owed a notice, and
+    deliver it once that commits. Call it inside the transaction of the change
+    it reports, so that neither exists without the other."""
+    from .models import PendingRecoveryNotice
+    from .tasks import deliver_recovery_notice
 
     if event not in _DESCRIPTIONS:
         raise ValueError(f'unknown recovery event {event!r}')
@@ -161,13 +207,96 @@ def notify(user, event, request=None, recovery_factor_id=None):
     ua = ''
     if request is not None:
         from shared.client_ip import get_client_ip
-        ip = get_client_ip(request)
-        ua = request.META.get('HTTP_USER_AGENT', '')
-    # A header, not an argument: during a rollout a worker from before it ignores a
-    # header, but refuses an argument it does not know, and the notice would be lost.
-    headers = {'occurred_at': timezone.now().isoformat()}
-    transaction.on_commit(lambda: dispatch(send_recovery_notice, user.pk, event, ip, ua,
-                                           recovery_factor_id, headers=headers))
+        ip = _storable_ip(get_client_ip(request))
+        ua = request.META.get('HTTP_USER_AGENT', '').replace('\x00', '')[:512]
+    pending = PendingRecoveryNotice.objects.create(
+        user=user, event=event, ip_address=ip, user_agent=ua,
+        recovery_factor_id=recovery_factor_id)
+    # A task of its own, not send_recovery_notice: during a rollout a worker from
+    # before it drops the job, and the row stays for a worker that knows it. That
+    # worker would run send_recovery_notice but leave the row to be sent again.
+    transaction.on_commit(lambda: dispatch(deliver_recovery_notice, str(pending.pk)))
+
+
+def _retry_delay(attempts):
+    return timedelta(minutes=min(2 ** min(attempts - 1, 6), 60))
+
+
+def deliver_pending_notice(pending_id):
+    """Write and email the notice of one outbox row. Returns the notice, or None
+    if there is nothing to do now: delivered, not due, or another worker has it.
+
+    The notice is written in the commit that takes the row, so a row gives one
+    notice however often this runs. The email goes out after that commit and is
+    sent at least once: if the worker dies around it, or the mail server is down,
+    a later attempt sends the same notice with a new link, for as long as the link
+    would be open. The old link's token was never stored, so it cannot be sent
+    again; it stops working. Writing the notice is retried until it works."""
+    from .models import PendingRecoveryNotice
+
+    try:
+        with transaction.atomic():
+            pending = PendingRecoveryNotice.objects.select_for_update(
+                skip_locked=True, of=('self',),
+            ).select_related('user').filter(
+                pk=pending_id, next_attempt_at__lte=timezone.now()).first()
+            if pending is None:
+                return None
+            notice = _claim(pending)
+            if notice is None:
+                return None
+            # In the transaction, so it is read from the primary (shared.db_router).
+            superseded = _superseded(notice.user, notice.occurred_at)
+    except Exception:
+        # Rolled back, the claim too: wait before the next try, unless another
+        # worker has taken the row since.
+        with transaction.atomic():
+            row = PendingRecoveryNotice.objects.select_for_update().filter(
+                pk=pending_id, next_attempt_at__lte=timezone.now()).first()
+            if row is not None:
+                row.attempts += 1
+                row.next_attempt_at = timezone.now() + _retry_delay(row.attempts)
+                row.save(update_fields=['attempts', 'next_attempt_at'])
+        raise
+    # Only while this worker's lease is the current one.
+    mine = PendingRecoveryNotice.objects.filter(pk=pending.pk, attempts=pending.attempts)
+    if _email_notice(notice, superseded) or not notice.user.email:
+        mine.delete()
+    elif notice.cancel_until <= timezone.now():
+        logger.error('Recovery notice %s: giving up on its email', notice.id)
+        mine.delete()
+    else:
+        mine.update(next_attempt_at=timezone.now() + _retry_delay(pending.attempts))
+    return notice
+
+
+def _claim(pending):
+    """Take the locked row for this worker and return its notice with a live
+    ``cancel_link``, or None if there is nothing left to email."""
+    from .login_verifier import lock_sessions
+    from .models import RecoveryNotice
+
+    pending.attempts += 1
+    pending.next_attempt_at = timezone.now() + DELIVERY_LEASE
+    if pending.notice_id is None:
+        notice = pending.notice = create_notice(
+            pending.user, pending.event, pending.ip_address, pending.user_agent, send_email=False,
+            recovery_factor_id=pending.recovery_factor_id, occurred_at=pending.occurred_at)
+    else:
+        # The account first, then the notice, as in cancel_from_notice.
+        lock_sessions(pending.user_id)
+        notice = RecoveryNotice.objects.select_for_update(of=('self',)).select_related('user').get(
+            pk=pending.notice_id)
+        if notice.email_sent or notice.cancelled_at:
+            pending.delete()
+            return None
+        # Its window stays the one it was written with (see _lock_period).
+        token = secrets.token_urlsafe(32)
+        notice.cancel_token_hash = _token_hash(token)
+        notice.save(update_fields=['cancel_token_hash'])
+        notice.cancel_link = _cancel_link(token)
+    pending.save(update_fields=['attempts', 'next_attempt_at', 'notice'])
+    return notice
 
 
 def _run_task(task, args, headers):
@@ -254,7 +383,7 @@ def _lock_period(user):
     notice was open, with any social_mesh factor whose shares a late notice reports,
     and when the first recovery or reset of that period began.
     (None, None) if a notice's cancel did not lock it."""
-    from django.db.models import F, Q
+    from django.db.models import F, Min, Q
 
     from .models import RecoveryNotice
 
@@ -297,6 +426,11 @@ def _lock_period(user):
     if replaced is not None and not swap_reported:
         current = current.exclude(event='vault_key_replaced', created_at__gte=replaced)
     since = current.order_by('created_at').values_list('created_at', flat=True).first() - NOTICE_LAG
+    # A notice an outage held up says when its event was; a factor enrolled between
+    # the two counts as enrolled after the recovery.
+    happened = current.aggregate(first=Min('occurred_at'))['first']
+    if happened is not None:
+        since = min(since, happened)
     # Support's unlock records its own time too (its audit entry, written with it).
     # If that unlock is in the period, whoever got it may have replaced the key and
     # enrolled a factor long before its notice was written, however late that was.

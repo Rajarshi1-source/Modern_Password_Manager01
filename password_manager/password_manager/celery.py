@@ -513,6 +513,19 @@ app.conf.update(
         },
 
         # =================================================================
+        # Recovery and Security Notices
+        # =================================================================
+
+        # Deliver the notices whose own task never ran (auth_module/recovery_notice.py).
+        # A run nobody picked up within the minute is dropped: the next one does
+        # the same work, so an outage leaves no pile of them.
+        'drain-pending-recovery-notices': {
+            'task': 'auth_module.tasks.drain_pending_recovery_notices',
+            'schedule': 60.0,
+            'options': {'expires': 60},
+        },
+
+        # =================================================================
         # Predictive Password Expiration (zero-knowledge)
         # =================================================================
 
