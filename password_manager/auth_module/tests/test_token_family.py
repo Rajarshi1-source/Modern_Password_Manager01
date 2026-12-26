@@ -10,7 +10,7 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 from datetime import timedelta
 import threading
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -279,6 +279,15 @@ class SignInDuringRevocationTests(TransactionTestCase):
             r = oauth_views.verify_authy_fallback(verify)
         self.assertEqual(r.status_code, 401)
         self.assertNotIn('tokens', r.data)
+
+        for view in (oauth_views.GoogleLogin, oauth_views.GitHubLogin, oauth_views.AppleLogin):
+            with self.subTest(view.__name__), \
+                    patch('auth_module.oauth_views.SocialLoginView.post') as provider:
+                provider.return_value.status_code = 200
+                request = Mock(data={'email': 'a@example.com'})
+                r = view(user=self.user).post(request)
+                self.assertEqual(r.status_code, 401)
+                self.assertNotIn('fallback_available', r.data)
 
     def test_a_sign_in_on_a_server_with_a_slower_clock_waits_too(self):
         now = timezone.now()

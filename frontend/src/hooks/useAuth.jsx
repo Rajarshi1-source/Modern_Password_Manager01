@@ -43,13 +43,12 @@ import {
   refreshAccessTokenViaCookie,
   logoutWithCookie,
   SessionChangedError,
-  takeCookieRefusal,
 } from '../services/cookieAuthService';
 import {
   getAccessToken as getInMemoryAccessToken,
   clearAccessToken,
 } from '../services/tokenStore';
-import { setSessionToken, clearStoredTokens } from '../utils/authStorage';
+import { setSessionToken, clearStoredTokens, isCookieRefused } from '../utils/authStorage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -64,9 +63,6 @@ import { signInWithVerifier } from '../services/loginVerifier';
 // setting VITE_USE_COOKIE_AUTH=true in the environment.
 const USE_COOKIE_AUTH =
   (import.meta.env.VITE_USE_COOKIE_AUTH || '').toString().toLowerCase() === 'true';
-
-// Read once per page load: StrictMode runs the start-up effect twice.
-const COOKIE_REFUSED = USE_COOKIE_AUTH && takeCookieRefusal();
 
 // ==============================================================================
 // AUTH CONTEXT
@@ -447,7 +443,12 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem(LEGACY_USER_KEY);
 
       // ─── Cookie path ──────────────────────────────────────────
-      if (USE_COOKIE_AUTH && !COOKIE_REFUSED) {
+      if (USE_COOKIE_AUTH) {
+        if (isCookieRefused()) {
+          // Not the stored tokens either: they are another tab's sign-in too.
+          setIsLoading(false);
+          return;
+        }
         try {
           // Only the token the path below can sign in with outranks the cookie: an
           // OAuth sign-in stores it and reloads. The older `token` key is not read there.
@@ -643,7 +644,9 @@ export const AuthProvider = ({ children }) => {
         //
         // localStorage goes first: the request can wait for another tab, and
         // tokens stored by then are from a later sign-in there.
-        storage.clearAll();
+        try {
+          storage.clearAll();
+        } catch { /* the server must still end the session */ }
         ended = await logoutWithCookie();
       } else {
         const refreshToken = storage.getRefreshToken();

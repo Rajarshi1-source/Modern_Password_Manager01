@@ -212,7 +212,7 @@ describe('a cookie refresh', () => {
     localStorage.setItem('accessToken', OLD);
     localStorage.setItem('refreshToken', 'mine');
     const [request, waiting] = await requestsDuringRefresh();
-    localStorage.setItem('accessToken', jwt(2, 'oauth'));
+    localStorage.setItem('accessToken', 'oauth-access');
     localStorage.setItem('refreshToken', 'oauth-refresh');
     (await waitFor(REFRESH)).answer(401);
     expect(await Promise.all([request, waiting])).toEqual([401, 401]);
@@ -220,24 +220,51 @@ describe('a cookie refresh', () => {
     expect(window.location.href).toBe('/vault');
   });
 
-  it('that refused another account keeps it closed through the reload, once', async () => {
+  it('that refused another account keeps it closed in this tab until it signs in', async () => {
     const refreshed = cookie.refreshAccessTokenViaCookie();
     (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'other') });
     expect(await refreshed).toBeNull();
+    localStorage.setItem('accessToken', 'oauth-access'); // another tab's
     const reload = async () => {
       vi.resetModules();
       axios.interceptors.request.clear();
       axios.interceptors.response.clear();
       hook = await import('./useAuth');
+      cookie = await import('../services/cookieAuthService');
       return renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider }).result;
     };
-    const first = await reload();
-    await until(() => expect(first.current.isLoading).toBe(false));
-    expect(first.current.isAuthenticated).toBe(false);
+    for (let i = 0; i < 2; i += 1) {
+      const page = await reload();
+      await until(() => expect(page.current.isLoading).toBe(false));
+      expect(page.current.isAuthenticated).toBe(false);
+    }
+    expect(await cookie.refreshAccessTokenViaCookie()).toBeNull();
     expect(sent).toHaveLength(1);
-    const second = await reload();
+    expect(localStorage.getItem('accessToken')).toBe('oauth-access');
+
+    const signedIn = cookie.loginWithCookie({ username: 'other', password: 'v' });
+    (await waitFor(LOGIN)).answer(200, { access: jwt(2, 'other') });
+    await signedIn;
+    localStorage.clear();
+    const page = await reload();
     (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
-    await until(() => expect(second.current.isAuthenticated).toBe(true));
+    await until(() => expect(page.current.isAuthenticated).toBe(true));
+  });
+
+  it('that refused the cookie does not lock out a stored sign-in', async () => {
+    store.clearAccessToken();
+    localStorage.setItem('accessToken', OLD);
+    const refreshed = cookie.refreshAccessTokenViaCookie();
+    (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'other') });
+    expect(await refreshed).toBeNull();
+    expect(sessionStorage).toHaveLength(0);
+  });
+
+  it('is possible again after a sign-in that stores its token', async () => {
+    const storage = await import('../utils/authStorage');
+    storage.refuseCookie();
+    storage.setSessionToken('accessToken', 'oauth-access');
+    expect(storage.isCookieRefused()).toBe(false);
   });
 
   describe('when the page opens', () => {
@@ -282,6 +309,20 @@ describe('a cookie refresh', () => {
 });
 
 describe('a cookie sign-out', () => {
+  it('reaches the server even if the stored tokens cannot be cleared', async () => {
+    const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    await until(() => expect(result.current.isAuthenticated).toBe(true));
+    const blocked = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('blocked'); });
+    await act(async () => {
+      const signedOut = result.current.logout();
+      (await waitFor(LOGOUT)).answer(503);
+      expect(await signedOut).toBe(false);
+    });
+    blocked.mockRestore();
+    expect(result.current.isAuthenticated).toBe(false);
+  });
+
   it.each([[200, true], [503, false]])('answered with %s reports %s', async (status, ended) => {
     const signedOut = cookie.logoutWithCookie();
     (await waitFor(LOGOUT)).answer(status);
