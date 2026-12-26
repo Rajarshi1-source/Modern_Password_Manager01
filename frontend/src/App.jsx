@@ -1,4 +1,5 @@
 import React, { useState, useEffect, memo, useMemo, useRef, Suspense, lazy, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import axios from 'axios';
 import './App.css';
 import { AccessibilityProvider } from './contexts/AccessibilityContext';
@@ -1864,7 +1865,10 @@ function App() {
   }, [setError, handleLogin]);
 
   const handleLogout = useCallback(async () => {
-    setIsLoggingOut(true);
+    // At once: the vault screens go, with the decrypted items they cached, before
+    // the keys do. Clearing the keys also ends a decoy session, which must not
+    // bring up the real vault's rows while the request below waits.
+    flushSync(() => setIsLoggingOut(true));
 
     try {
       // Track logout event
@@ -2121,8 +2125,8 @@ function App() {
               <Link to="/security/ai-assistant" className="nav-link">🧠 AI Assistant</Link>
               <Link to="/security/adaptive" className="nav-link">🧬 Adaptive Password</Link>
               <Link to="/settings" className="nav-link" data-testid="settings-menu">Settings</Link>
-              <button onClick={handleLogout} className="logout-btn" disabled={isLoggingOut}>
-                {isLoggingOut ? 'Logging out...' : 'Logout'}
+              <button onClick={handleLogout} className="logout-btn">
+                Logout
               </button>
             </div>
           </nav>
@@ -2224,7 +2228,7 @@ function App() {
         </div>
       </div>
     );
-  }, [isAuthenticated, authContent, showHelpCenter, handleLogout, isLoggingOut, pqCryptoInitialized, fheReady, error, handleSubmit, formData, handleInputChange]);
+  }, [isAuthenticated, authContent, showHelpCenter, handleLogout, pqCryptoInitialized, fheReady, error, handleSubmit, formData, handleInputChange]);
 
   // Show loading screen while auth is initializing (after all hooks are called).
   //
@@ -2244,7 +2248,7 @@ function App() {
   // is the right signal: useAuth's initAuth() always eventually calls
   // setIsLoading(false) on every path (token present or not, /me success or
   // failure), so this cannot get stuck.
-  if (authLoading) {
+  if (authLoading || isLoggingOut) {
     return (
       <div style={{
         display: 'flex',
@@ -2263,7 +2267,7 @@ function App() {
             animation: 'spin 1s linear infinite',
             margin: '0 auto 20px'
           }} />
-          <p style={{ color: '#666', fontSize: '16px' }}>Loading SecureVault...</p>
+          <p style={{ color: '#666', fontSize: '16px' }}>{isLoggingOut ? 'Signing out...' : 'Loading SecureVault...'}</p>
         </div>
       </div>
     );

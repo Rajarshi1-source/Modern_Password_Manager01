@@ -636,7 +636,7 @@ export const AuthProvider = ({ children }) => {
           try {
             await axios.post('/api/auth/token/blacklist/', {
               refresh: refreshToken
-            });
+            }, { timeout: 30000 }); // App.jsx shows only "Signing out..." meanwhile
           } catch (error) {
             console.warn('Token blacklist failed:', error);
           }
