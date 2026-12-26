@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from . import views
 from rest_framework_simplejwt.views import (
+    TokenBlacklistView,
     TokenObtainPairView,
     TokenRefreshView,
     TokenVerifyView,
@@ -79,6 +80,8 @@ urlpatterns = [
     # Add JWT endpoints
     path('token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    # Sign-out: the refresh token stops working on the server too.
+    path('token/blacklist/', TokenBlacklistView.as_view(), name='token_blacklist'),
     # Short-lived, single-use WebSocket auth ticket: keeps the long-lived token
     # out of ws:// URLs / access logs (see auth_module/ws_ticket_view.py).
     path('ws-ticket/', ws_ticket_view.ws_ticket_view, name='ws-ticket'),

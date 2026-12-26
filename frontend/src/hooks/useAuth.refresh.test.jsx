@@ -100,6 +100,21 @@ describe('a token refresh that outlives its session', () => {
     expect(window.location.href).toBe('/');
   });
 
+  it('signs out without a refresh when its refresh token is already dead', async () => {
+    localStorage.setItem('accessToken', 'valid-access');
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    const adapter = axios.defaults.adapter;
+    axios.defaults.adapter = vi.fn((config) => (
+      config.url === '/api/auth/token/blacklist/' ? answer(config, 401) : adapter(config)));
+    await act(() => result.current.logout());
+    expect(axios.defaults.adapter.mock.calls.map(([config]) => config.url))
+      .toEqual(['/api/auth/token/blacklist/']);
+    expect(stored()).toEqual([null, null]);
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(window.location.href).toBe('/vault');
+  });
+
   it.each([
     ['refused', 401, {}],
     ['answered', 200, { access: 'late-access', refresh: 'late-refresh' }],

@@ -251,6 +251,9 @@ axios.interceptors.request.use(
 const _REFRESH_URLS = new Set([
   '/api/auth/token/refresh/',
   '/api/auth/cookie/token/refresh/',
+  // Sign-out: a 401 means the refresh token is already dead. Refreshing with it
+  // would only redirect in the middle of the sign-out.
+  '/api/auth/token/blacklist/',
 ]);
 
 const _SIGN_IN_URLS = new Set([
