@@ -77,7 +77,8 @@ def send_recovery_notice(self, user_id, event, ip_address=None, user_agent='',
                          recovery_factor_id=None):
     """Record a recovery notice and email its cancel link
     (auth_module/recovery_notice.py). When the event happened comes in the
-    ``occurred_at`` message header (see ``notify``)."""
+    ``occurred_at`` message header. Nothing queues this any more: it runs the
+    jobs the release before the outbox (``deliver_recovery_notice``) queued."""
     from django.contrib.auth.models import User
     from django.utils.dateparse import parse_datetime
 
@@ -90,6 +91,41 @@ def send_recovery_notice(self, user_id, event, ip_address=None, user_agent='',
     return str(create_notice(user, event, ip_address, user_agent,
                              recovery_factor_id=recovery_factor_id,
                              occurred_at=parse_datetime(occurred_at) if occurred_at else None).id)
+
+
+@shared_task
+def deliver_recovery_notice(pending_id):
+    """Deliver one ``PendingRecoveryNotice``, right after the commit that wrote it."""
+    from .recovery_notice import deliver_pending_notice
+
+    notice = deliver_pending_notice(pending_id)
+    return str(notice.id) if notice else None
+
+
+@shared_task
+def drain_pending_recovery_notices(batch=100):
+    """Deliver the pending notices that are due: those whose own task was never
+    queued, was lost or failed. Runs every minute (password_manager/celery.py).
+    Returns how many it delivered or tried to email."""
+    from celery.exceptions import SoftTimeLimitExceeded
+    from django.utils import timezone
+
+    from .models import PendingRecoveryNotice
+    from .recovery_notice import deliver_pending_notice
+
+    due = PendingRecoveryNotice.objects.filter(
+        next_attempt_at__lte=timezone.now(),
+    ).order_by('next_attempt_at').values_list('pk', flat=True)[:batch]
+    handled = 0
+    for pending_id in list(due):
+        try:
+            handled += deliver_pending_notice(pending_id) is not None
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            # One bad row must not hold up the others; it is tried again later.
+            logger.exception('Pending recovery notice %s failed', pending_id)
+    return handled
 
 
 @shared_task

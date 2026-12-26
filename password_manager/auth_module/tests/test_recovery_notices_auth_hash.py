@@ -29,6 +29,7 @@ from auth_module.auth_hash import check_auth_hash, is_hashed_record, make_auth_h
 from auth_module.models import RecoveryNotice, UserSalt
 from shared.tests import sealed_share_fixtures as fx
 from auth_module.tasks import (
+    deliver_recovery_notice,
     notify_passkey_recovery_started,
     send_password_reset_email,
     send_recovery_notice,
@@ -45,7 +46,7 @@ def _b64(raw):
 
 
 def _run_tasks_in_process(test):
-    for task in (send_password_reset_email, send_recovery_notice, notify_passkey_recovery_started,
+    for task in (send_password_reset_email, deliver_recovery_notice, notify_passkey_recovery_started,
                  start_guardian_recovery):
         # delay() goes through apply_async too.
         patcher = patch.object(
@@ -493,7 +494,7 @@ class NoticeCancelRaceTests(TestCase):
 
     def test_a_broker_outage_neither_breaks_a_recovery_nor_loses_the_notice(self):
         from auth_module.recovery_notice import notify
-        with patch.object(send_recovery_notice, 'apply_async', side_effect=OSError('broker down')), \
+        with patch.object(deliver_recovery_notice, 'apply_async', side_effect=OSError('broker down')), \
                 patch('auth_module.recovery_notice._fallback_pool') as pool, \
                 self.captureOnCommitCallbacks(execute=True):
             notify(self.user, 'reset_completed')
@@ -514,56 +515,17 @@ class NoticeCancelRaceTests(TestCase):
 
 
 class NoticeMessageTests(TestCase):
-    """What a notice's queued message holds, on both sides of a rollout."""
+    """Jobs queued before notices had an outbox (test_recovery_notice_outbox.py)."""
 
     def setUp(self):
         self.user = User.objects.create_user('owner', 'owner@example.com', VERIFIER)
 
-    def test_a_worker_from_before_the_event_time_can_run_it(self):
-        import inspect
-
-        from auth_module.recovery_notice import notify
-
-        def previous_release(user_id, event, ip_address=None, user_agent='',
-                             recovery_factor_id=None):
-            pass
-
-        with patch.object(send_recovery_notice, 'apply_async') as queued, \
-                self.captureOnCommitCallbacks(execute=True):
-            notify(self.user, 'reset_completed')
-        inspect.signature(previous_release).bind(*queued.call_args.kwargs['args'])
-        self.assertIn('occurred_at', queued.call_args.kwargs['headers'])
-
     def test_a_job_the_previous_release_queued_still_runs(self):
-        send_recovery_notice.apply(args=(self.user.pk, 'reset_completed', None, '', None))
-        RecoveryNotice.objects.get(user=self.user, event='reset_completed')
-
-    def test_the_event_time_reaches_the_notice(self):
-        from auth_module.quantum_recovery_models import RecoveryAuditLog
-        from auth_module.recovery_notice import notify
-        with self.captureOnCommitCallbacks() as queued:
-            notify(self.user, 'reset_completed')
-        RecoveryAuditLog.objects.create(user=self.user, event_type='account_unlocked', event_data={})
-        for run_on in ('queue', 'fallback'):
-            with self.subTest(run_on):
-                RecoveryNotice.objects.all().delete()
-                self._deliver(queued[0], run_on)
-                notice = RecoveryNotice.objects.get(user=self.user)
-                self.assertEqual(notice.cancel_until, notice.created_at)  # superseded
-
-    def _deliver(self, callback, run_on):
-        if run_on == 'queue':
-            with patch.object(send_recovery_notice, 'apply_async',
-                              side_effect=lambda args, headers: send_recovery_notice.apply(
-                                  args=args, headers=headers)):
-                callback()
-            return
-        with patch.object(send_recovery_notice, 'apply_async', side_effect=OSError('down')), \
-                patch('auth_module.recovery_notice._fallback_pool') as pool:
-            callback()
-        with patch('auth_module.recovery_notice.connections.close_all'):
-            run, *args = pool.submit.call_args.args
-            run(*args)
+        happened = timezone.now() - timedelta(hours=1)
+        send_recovery_notice.apply(args=(self.user.pk, 'reset_completed', None, '', None),
+                                   headers={'occurred_at': happened.isoformat()})
+        self.assertEqual(RecoveryNotice.objects.get(
+            user=self.user, event='reset_completed').occurred_at, happened)
 
 
 class ConcurrencyAndInputTests(TestCase):
@@ -782,6 +744,24 @@ class UnlockLockedAccountTests(TestCase):
         self._unlock()
         owners.refresh_from_db()
         self.assertEqual(owners.status, 'active')
+
+    def test_a_factor_enrolled_while_an_outage_held_up_the_notice_is_revoked(self):
+        # Recovered at T; a factor is enrolled at T+5 min; the notice is delivered
+        # at T+5 h, past NOTICE_LAG. The notice's own event time bounds the period.
+        from auth_module.models import PendingRecoveryNotice
+        from auth_module.recovery_notice import cancel_from_notice
+        from auth_module.tasks import drain_pending_recovery_notices
+        self._vault()
+        owners = self._factor('passkey')
+        enrolled = self._factor('recovery_key', age=timedelta(hours=5) - timedelta(minutes=5))
+        PendingRecoveryNotice.objects.create(
+            user=self.user, event='reset_completed', occurred_at=timezone.now() - timedelta(hours=5))
+        drain_pending_recovery_notices()
+        self.assertTrue(cancel_from_notice(re.search(self.TOKEN, mail.outbox[-1].body).group(1)))
+        self._unlock()
+        enrolled.refresh_from_db()
+        owners.refresh_from_db()
+        self.assertEqual((enrolled.status, owners.status), ('revoked', 'active'))
 
     def test_acknowledging_an_old_unlock_late_does_not_cost_the_owner_a_factor(self):
         # The unlock's notice was lost, so the acknowledgement records one. A
