@@ -11,6 +11,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
@@ -233,7 +234,13 @@ def sign_in_verify(request):
             {"verified": False, "errors": errors},
             status=status.HTTP_401_UNAUTHORIZED,
         )
-    refresh = issue_sign_in_token(user)
+    try:
+        refresh = issue_sign_in_token(user)
+    except AuthenticationFailed as exc:
+        return Response(
+            {"verified": False, "errors": [str(exc.detail)]},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
     resp = Response(
         {
             "verified": True,

@@ -42,6 +42,7 @@ function fakeLocks() {
 
 beforeEach(async () => {
   localStorage.clear();
+  sessionStorage.clear();
   sent = [];
   delete window.location;
   window.location = { href: '/vault' };
@@ -206,6 +207,39 @@ describe('a cookie refresh', () => {
     expect(localStorage.getItem('refreshToken')).toBe('oauth-refresh');
   });
 
+  it('does not let requests continue with a sign-in another tab stored meanwhile', async () => {
+    store.clearAccessToken();
+    localStorage.setItem('accessToken', OLD);
+    localStorage.setItem('refreshToken', 'mine');
+    const [request, waiting] = await requestsDuringRefresh();
+    localStorage.setItem('accessToken', jwt(2, 'oauth'));
+    localStorage.setItem('refreshToken', 'oauth-refresh');
+    (await waitFor(REFRESH)).answer(401);
+    expect(await Promise.all([request, waiting])).toEqual([401, 401]);
+    expect(localStorage.getItem('refreshToken')).toBe('oauth-refresh');
+    expect(window.location.href).toBe('/vault');
+  });
+
+  it('that refused another account keeps it closed through the reload, once', async () => {
+    const refreshed = cookie.refreshAccessTokenViaCookie();
+    (await waitFor(REFRESH)).answer(200, { access: jwt(2, 'other') });
+    expect(await refreshed).toBeNull();
+    const reload = async () => {
+      vi.resetModules();
+      axios.interceptors.request.clear();
+      axios.interceptors.response.clear();
+      hook = await import('./useAuth');
+      return renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider }).result;
+    };
+    const first = await reload();
+    await until(() => expect(first.current.isLoading).toBe(false));
+    expect(first.current.isAuthenticated).toBe(false);
+    expect(sent).toHaveLength(1);
+    const second = await reload();
+    (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
+    await until(() => expect(second.current.isAuthenticated).toBe(true));
+  });
+
   describe('when the page opens', () => {
     const open = async (key) => {
       store.clearAccessToken();
@@ -248,6 +282,13 @@ describe('a cookie refresh', () => {
 });
 
 describe('a cookie sign-out', () => {
+  it.each([[200, true], [503, false]])('answered with %s reports %s', async (status, ended) => {
+    const signedOut = cookie.logoutWithCookie();
+    (await waitFor(LOGOUT)).answer(status);
+    expect(await signedOut).toBe(ended);
+    expect(store.getAccessToken()).toBeNull();
+  });
+
   it('clears the stored tokens at once, and keeps those another tab stores meanwhile', async () => {
     const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
     (await waitFor(REFRESH)).answer(200, { access: FRESH });

@@ -52,6 +52,17 @@ const _commonHeaders = {
 // startup while App.jsx gates every route on it.
 const TIMEOUT_MS = 30000;
 
+// Set when this tab refuses the cookie of another account. It then reloads, and
+// must show the sign-in form, not open that account. The cookie is another tab's.
+const REFUSED_KEY = 'cookieAccountRefused';
+
+/** Whether this page load follows such a refusal; true once. */
+export function takeCookieRefusal() {
+  const refused = sessionStorage.getItem(REFUSED_KEY) !== null;
+  sessionStorage.removeItem(REFUSED_KEY);
+  return refused;
+}
+
 /** The session a refresh was started for ended, or was replaced by another, while
  *  the refresh was in flight: its answer must not touch the tokens stored now. */
 export class SessionChangedError extends Error {}
@@ -105,6 +116,7 @@ export async function loginWithCookie({ username, password, legacy_password }) {
   }
   clearAccessToken(); // a refresh waiting since before this sign-in is not its own
   setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);
+  sessionStorage.removeItem(REFUSED_KEY); // the cookie is this tab's again
   return { access, user };
 }
 
@@ -149,6 +161,7 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
     // This tab shows, and holds the vault key of, the account it signed in to.
     if (!access || (userId && userIdOf(access) !== userId)) {
       setAccessToken(null);
+      if (access) sessionStorage.setItem(REFUSED_KEY, '1');
       return null;
     }
     setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);
@@ -177,6 +190,8 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
  * cookie. Always clears the in-memory access token, even on network
  * failure — the user wanted to log out and that intent is honoured
  * locally regardless of whether the backend round-trip succeeds.
+ *
+ * @returns {Promise<boolean>} whether the server confirmed it
  */
 export async function logoutWithCookie() {
   clearAccessToken(); // before the request too: cancels a refresh in flight
@@ -186,8 +201,9 @@ export async function logoutWithCookie() {
       null,
       { withCredentials: true, headers: _commonHeaders, timeout: TIMEOUT_MS },
     ));
+    return true;
   } catch {
-    /* swallow — local cleanup must always run */
+    return false; // not thrown: local cleanup must always run
   } finally {
     clearAccessToken();
   }

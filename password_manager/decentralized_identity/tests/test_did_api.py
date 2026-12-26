@@ -160,6 +160,8 @@ class TestSignInAPI(TestCase):
             )
         self.assertEqual(verify.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertNotIn("access_token", verify.json())
+        self.assertFalse(verify.json()["verified"])
+        self.assertTrue(verify.json()["errors"])
 
     def test_verify_fails_on_bad_signature(self):
         client = APIClient()
