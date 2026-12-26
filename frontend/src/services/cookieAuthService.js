@@ -31,6 +31,7 @@ import {
   sessionSignal,
 } from './tokenStore';
 import { authHeader } from '../utils/authHeader';
+import { acceptCookie, isCookieRefused, refuseCookie } from '../utils/authStorage';
 
 const COOKIE_LOGIN_URL = '/api/auth/cookie/token/';
 const COOKIE_REFRESH_URL = '/api/auth/cookie/token/refresh/';
@@ -51,17 +52,6 @@ const _commonHeaders = {
 // Finite: these requests hold the lock below, and initAuth awaits a refresh at
 // startup while App.jsx gates every route on it.
 const TIMEOUT_MS = 30000;
-
-// Set when this tab refuses the cookie of another account. It then reloads, and
-// must show the sign-in form, not open that account. The cookie is another tab's.
-const REFUSED_KEY = 'cookieAccountRefused';
-
-/** Whether this page load follows such a refusal; true once. */
-export function takeCookieRefusal() {
-  const refused = sessionStorage.getItem(REFUSED_KEY) !== null;
-  sessionStorage.removeItem(REFUSED_KEY);
-  return refused;
-}
 
 /** The session a refresh was started for ended, or was replaced by another, while
  *  the refresh was in flight: its answer must not touch the tokens stored now. */
@@ -116,7 +106,7 @@ export async function loginWithCookie({ username, password, legacy_password }) {
   }
   clearAccessToken(); // a refresh waiting since before this sign-in is not its own
   setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);
-  sessionStorage.removeItem(REFUSED_KEY); // the cookie is this tab's again
+  acceptCookie(); // it is this tab's again
   return { access, user };
 }
 
@@ -136,8 +126,11 @@ export async function loginWithCookie({ username, password, legacy_password }) {
  * @returns {Promise<string | null>} the new access token, or null
  */
 export async function refreshAccessTokenViaCookie(current = authHeader().Authorization) {
+  if (isCookieRefused()) return null;
   const signal = sessionSignal();
   const userId = userIdOf(current);
+  // A stored sign-in goes on without the cookie; this tab then has nothing to refuse.
+  const isCookieSession = getAccessToken() !== null;
   // Stops the refresh when the session ends or time is up, waiting for the lock included.
   const stop = new AbortController();
   const end = () => stop.abort();
@@ -161,7 +154,7 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
     // This tab shows, and holds the vault key of, the account it signed in to.
     if (!access || (userId && userIdOf(access) !== userId)) {
       setAccessToken(null);
-      if (access) sessionStorage.setItem(REFUSED_KEY, '1');
+      if (access && isCookieSession) refuseCookie();
       return null;
     }
     setAccessToken(access, ACCESS_TOKEN_LIFETIME_SECONDS);

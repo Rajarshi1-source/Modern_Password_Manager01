@@ -37,6 +37,14 @@ def get_tokens_for_user(user):
     }
 
 
+def _sign_in_refused():
+    """The account itself cannot be signed in to, so no other method is offered."""
+    return Response({
+        'success': False,
+        'message': 'Authentication failed'
+    }, status=status.HTTP_401_UNAUTHORIZED)
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def oauth_providers(request):
@@ -138,6 +146,8 @@ class GoogleLogin(SocialLoginView):
             
             return response
             
+        except AuthenticationFailed:
+            return _sign_in_refused()
         except Exception as e:
             logger.error(f"Google OAuth error: {str(e)}")
             
@@ -193,6 +203,8 @@ class GitHubLogin(SocialLoginView):
             
             return response
             
+        except AuthenticationFailed:
+            return _sign_in_refused()
         except Exception as e:
             logger.error(f"GitHub OAuth error: {str(e)}")
             
@@ -248,6 +260,8 @@ class AppleLogin(SocialLoginView):
             
             return response
             
+        except AuthenticationFailed:
+            return _sign_in_refused()
         except Exception as e:
             logger.error(f"Apple OAuth error: {str(e)}")
             
@@ -422,10 +436,7 @@ def verify_authy_fallback(request):
             }, status=status.HTTP_401_UNAUTHORIZED)
             
     except AuthenticationFailed:
-        return Response({
-            'success': False,
-            'message': 'Authentication failed'
-        }, status=status.HTTP_401_UNAUTHORIZED)
+        return _sign_in_refused()
     except Exception as e:
         logger.error(f"Authy verification error: {str(e)}")
         return Response({

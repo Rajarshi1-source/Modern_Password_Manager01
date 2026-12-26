@@ -33,6 +33,14 @@ export const ACCESS_TOKEN_KEY = 'accessToken';
 export const LEGACY_TOKEN_KEY = 'token';
 const REFRESH_TOKEN_KEY = 'refreshToken';
 
+// Set in a tab that refused the cookie of another account, until it signs in
+// again: it shows the sign-in form instead of that account, also when reloaded.
+// The cookie itself is another tab's session, and stays.
+const COOKIE_REFUSED_KEY = 'cookieAccountRefused';
+export const refuseCookie = () => sessionStorage.setItem(COOKIE_REFUSED_KEY, '1');
+export const acceptCookie = () => sessionStorage.removeItem(COOKIE_REFUSED_KEY);
+export const isCookieRefused = () => sessionStorage.getItem(COOKIE_REFUSED_KEY) !== null;
+
 /**
  * Persist the JWT access token under exactly one localStorage key, clearing the
  * alternate so `authHeader()` can never resolve a stale credential.
@@ -50,6 +58,7 @@ export function setSessionToken(key, value) {
     localStorage.removeItem(key);
   } else {
     localStorage.setItem(key, value);
+    acceptCookie();
   }
   localStorage.removeItem(alternate);
 }
