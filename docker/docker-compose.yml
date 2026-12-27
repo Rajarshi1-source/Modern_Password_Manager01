@@ -431,7 +431,9 @@ services:
           cpus: '0.25'
           memory: 256M
 
-    command: celery -A password_manager beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    # Celery's own scheduler: the schedule is all in celery.py, and django_celery_beat
+    # is not an installed app, so beat cannot start with its DatabaseScheduler.
+    command: celery -A password_manager beat -l info --schedule /tmp/celerybeat-schedule
 
     # The code is the image's own copy (built and scanned in CI), never a host
     # checkout; only data is mounted.
