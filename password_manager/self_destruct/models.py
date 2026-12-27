@@ -92,11 +92,12 @@ class SelfDestructPolicy(models.Model):
         return f'SelfDestructPolicy<{self.id}> item={self.vault_item_id} status={self.status}'
 
     def mark_expired(self, reason: str) -> None:
-        # Only while still active: the owner may have revoked it since it was read, and
-        # an expired policy lets the purge (tasks.py) delete the item.
+        # Only if unchanged since it was read: the owner may have revoked or extended it
+        # meanwhile, and an expired policy lets the purge (tasks.py) delete the item.
         changes = {'status': PolicyStatus.EXPIRED, 'last_denied_reason': reason[:64],
                    'updated_at': timezone.now()}
-        if type(self).objects.filter(pk=self.pk, status=PolicyStatus.ACTIVE).update(**changes):
+        if type(self).objects.filter(
+                pk=self.pk, status=PolicyStatus.ACTIVE, updated_at=self.updated_at).update(**changes):
             for field, value in changes.items():
                 setattr(self, field, value)
 
