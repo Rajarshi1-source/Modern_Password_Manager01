@@ -767,6 +767,45 @@ class UnlockLockedAccountTests(TestCase):
         self.assertEqual((enrolled.status, skewed.status, owners.status),
                          ('revoked', 'revoked', 'active'))
 
+    def test_a_factor_used_by_a_recovery_whose_notice_still_waits_is_revoked(self):
+        # The workers are down: the owner cancels from an earlier notice, and support
+        # unlocks before anything has reported the recovery itself.
+        from auth_module.models import PendingRecoveryNotice
+        from auth_module.tasks import drain_pending_recovery_notices
+        self._vault()
+        used = self._factor('recovery_key')
+        owners = self._factor('passkey')
+        PendingRecoveryNotice.objects.create(
+            user=self.user, event='recovery_completed', recovery_factor=used,
+            occurred_at=timezone.now() - timedelta(hours=3))
+        enrolled = self._factor('social_mesh', age=timedelta(hours=2))
+        self._lock()
+        self._unlock()
+        for factor in (used, enrolled, owners):
+            factor.refresh_from_db()
+        self.assertEqual((used.status, enrolled.status, owners.status),
+                         ('revoked', 'revoked', 'active'))
+        # The owner is still told, once, with no link that could lock the account again.
+        mail.outbox.clear()
+        drain_pending_recovery_notices()
+        self.assertEqual(RecoveryNotice.objects.filter(event='recovery_completed').count(), 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertNotRegex(mail.outbox[0].body, self.TOKEN)
+        self.assertFalse(PendingRecoveryNotice.objects.exists())
+
+    def test_a_waiting_notice_counts_before_the_last_factor_is_revoked(self):
+        from auth_module.models import PendingRecoveryNotice
+        self._vault()
+        used = self._factor('recovery_key')
+        PendingRecoveryNotice.objects.create(
+            user=self.user, event='recovery_completed', recovery_factor=used)
+        self._lock()
+        with self.assertRaisesRegex(CommandError, 'no recovery factor would remain'):
+            self._unlock()
+        # Refused: the notice is a worker's to write again.
+        self.assertIsNone(PendingRecoveryNotice.objects.get().notice)
+        self.assertFalse(RecoveryNotice.objects.filter(event='recovery_completed').exists())
+
     def test_acknowledging_an_old_unlock_late_does_not_cost_the_owner_a_factor(self):
         # The unlock's notice was lost, so the acknowledgement records one. A
         # reset cancelled right after must not reach back to that unlock.

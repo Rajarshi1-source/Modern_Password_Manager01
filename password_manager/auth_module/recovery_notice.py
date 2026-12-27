@@ -314,6 +314,26 @@ def _claim(pending):
     return notice
 
 
+def write_waiting_notices(user):
+    """Write, but do not email, the notices of completed recoveries still waiting
+    for a worker, so that support's unlock counts them (``_lock_period``) as if they
+    had come in time. A worker emails each one afterwards, as superseded. Returns
+    False if a worker is writing one right now.
+
+    Call it under the account lock. The rows a worker holds are skipped, not waited
+    for: that worker is waiting for the account lock."""
+    from .models import PendingRecoveryNotice
+
+    waiting = PendingRecoveryNotice.objects.filter(
+        user=user, event__in=COMPLETED_EVENTS, notice=None)
+    for pending in waiting.select_for_update(skip_locked=True, of=('self',)).order_by('occurred_at'):
+        pending.notice = create_notice(
+            user, pending.event, pending.ip_address, pending.user_agent, send_email=False,
+            recovery_factor_id=pending.recovery_factor_id, occurred_at=pending.occurred_at)
+        pending.save(update_fields=['notice'])
+    return not waiting.exists()
+
+
 def _run_task(task, args, headers):
     try:
         task.apply(args=args, headers=headers)
