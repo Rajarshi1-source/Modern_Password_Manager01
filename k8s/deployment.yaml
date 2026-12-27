@@ -838,6 +838,9 @@ spec:
         - --loglevel=info
         # Celery's own scheduler: the schedule is all in celery.py, and django_celery_beat
         # is not an installed app, so beat cannot start with its DatabaseScheduler.
+        # The first start after that scheduler runs every periodic task, overdue work
+        # included: run manage.py check_time_lock_backlog, check_honeypot_backlog and
+        # check_deaddrop_backlog before it.
         # /tmp: the root filesystem is read-only.
         - --schedule=/tmp/celerybeat-schedule
         envFrom:

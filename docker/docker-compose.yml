@@ -433,6 +433,9 @@ services:
 
     # Celery's own scheduler: the schedule is all in celery.py, and django_celery_beat
     # is not an installed app, so beat cannot start with its DatabaseScheduler.
+    # The first start after that scheduler runs every periodic task, overdue work
+    # included: run manage.py check_time_lock_backlog, check_honeypot_backlog and
+    # check_deaddrop_backlog before it.
     command: celery -A password_manager beat -l info --schedule /tmp/celerybeat-schedule
 
     # The code is the image's own copy (built and scanned in CI), never a host

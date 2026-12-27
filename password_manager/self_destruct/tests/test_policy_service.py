@@ -16,7 +16,8 @@ from self_destruct.models import (
 )
 from self_destruct.services import policy_service
 from self_destruct.services.geofence import GeofenceEvaluator, haversine_m
-from self_destruct.tasks import expire_stale_policies
+from self_destruct.tasks import expire_stale_policies, purge_expired_ciphertext
+from vault.models.vault_models import EncryptedVaultItem
 
 User = get_user_model()
 
@@ -75,6 +76,45 @@ class TTLPolicyTest(TestCase):
         self._policy(kinds=[PolicyKind.TTL], expires_at=timezone.now() - timedelta(minutes=5))
         flipped = expire_stale_policies()
         self.assertEqual(flipped, 1)
+
+
+class PurgeTest(TestCase):
+    """The purge cannot be undone, so it takes only what its owner let expire."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username='owner', password='p' * 12)
+        self.item = EncryptedVaultItem.objects.create(
+            user=self.owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+
+    def _policy(self, status, user=None):
+        policy = SelfDestructPolicy.objects.create(
+            user=user or self.owner, vault_item_id=self.item.id,
+            kinds=[PolicyKind.BURN_AFTER_READ], status=status)
+        SelfDestructPolicy.objects.filter(pk=policy.pk).update(
+            updated_at=timezone.now() - timedelta(hours=2))
+
+    def _purged(self):
+        count = purge_expired_ciphertext()
+        gone = not EncryptedVaultItem.objects.filter(pk=self.item.pk).exists()
+        self.assertEqual(count, int(gone))
+        return gone
+
+    def test_an_expired_item_is_deleted(self):
+        self._policy(PolicyStatus.EXPIRED)
+        self.assertTrue(self._purged())
+
+    def test_another_users_policy_does_not_delete_the_item(self):
+        self._policy(PolicyStatus.EXPIRED, User.objects.create_user(username='other', password='p' * 12))
+        self.assertFalse(self._purged())
+
+    def test_an_item_with_a_newer_active_policy_is_kept(self):
+        self._policy(PolicyStatus.EXPIRED)
+        self._policy(PolicyStatus.ACTIVE)
+        self.assertFalse(self._purged())
+
+    def test_revoking_a_policy_does_not_delete_the_item(self):
+        self._policy(PolicyStatus.REVOKED)
+        self.assertFalse(self._purged())
 
 
 class GeofenceTest(TestCase):
