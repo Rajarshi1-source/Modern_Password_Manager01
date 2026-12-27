@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from celery import shared_task
+from django.db import transaction
 from django.utils import timezone
 
 from .models import PolicyKind, PolicyStatus, SelfDestructPolicy
@@ -43,7 +44,9 @@ def expire_stale_policies() -> int:
     return flipped
 
 
-@shared_task(name='self_destruct.tasks.purge_expired_ciphertext')
+# Not named self_destruct.tasks.purge_expired_ciphertext, as it was: a worker from
+# before the checks below knows that name and would delete without them. It drops this one.
+@shared_task(name='self_destruct.tasks.purge_owner_expired_items')
 def purge_expired_ciphertext() -> int:
     """
     Hard-delete vault items whose policy has expired. This is
@@ -51,9 +54,10 @@ def purge_expired_ciphertext() -> int:
     flip above so users have time to see the "gone" UI message before
     the row is gone.
 
-    It cannot be undone, so it takes only the policy owner's own items, not
-    one with a newer active policy, nor one whose policy the owner revoked:
-    that item stays locked, for them to delete.
+    It cannot be undone, so it takes only the policy owner's own items, and
+    only while the policy that decides access (policy_service) is an expired
+    one: not an item with an active policy, nor one whose latest policy the
+    owner revoked. That item stays locked, for them to delete.
     """
     try:
         from vault.models.vault_models import EncryptedVaultItem
@@ -66,13 +70,19 @@ def purge_expired_ciphertext() -> int:
     deleted = 0
     for policy in qs.iterator():
         try:
-            if SelfDestructPolicy.objects.filter(
-                    user=policy.user_id, vault_item_id=policy.vault_item_id,
-                    status=PolicyStatus.ACTIVE).exists():
-                continue
-            gone, _ = EncryptedVaultItem.objects.filter(
-                id=policy.vault_item_id, user=policy.user_id).delete()
-            deleted += bool(gone)
+            with transaction.atomic():
+                # The lock a policy is saved under (views.py): one saved meanwhile
+                # is either seen here or refused, its item gone.
+                item = EncryptedVaultItem.objects.select_for_update().filter(
+                    id=policy.vault_item_id, user=policy.user_id).first()
+                policies = SelfDestructPolicy.objects.filter(
+                    user=policy.user_id, vault_item_id=policy.vault_item_id)
+                latest = policies.order_by('-updated_at').first()
+                if (item is None or latest is None or latest.status != PolicyStatus.EXPIRED
+                        or policies.filter(status=PolicyStatus.ACTIVE).exists()):
+                    continue
+                item.delete()
+                deleted += 1
         except Exception as exc:  # pragma: no cover
             logger.warning('Failed to purge vault item %s: %s', policy.vault_item_id, exc)
 
