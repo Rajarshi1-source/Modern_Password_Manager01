@@ -46,10 +46,14 @@ def expire_stale_policies() -> int:
 @shared_task(name='self_destruct.tasks.purge_expired_ciphertext')
 def purge_expired_ciphertext() -> int:
     """
-    Hard-delete vault items whose policy is expired/revoked. This is
+    Hard-delete vault items whose policy has expired. This is
     the truly destructive step; we run it less frequently than the
     flip above so users have time to see the "gone" UI message before
     the row is gone.
+
+    It cannot be undone, so it takes only the policy owner's own items, not
+    one with a newer active policy, nor one whose policy the owner revoked:
+    that item stays locked, for them to delete.
     """
     try:
         from vault.models.vault_models import EncryptedVaultItem
@@ -57,14 +61,18 @@ def purge_expired_ciphertext() -> int:
         return 0
 
     cutoff = timezone.now() - timezone.timedelta(hours=1)
-    terminal = (PolicyStatus.EXPIRED, PolicyStatus.REVOKED)
-    qs = SelfDestructPolicy.objects.filter(status__in=terminal, updated_at__lte=cutoff)
+    qs = SelfDestructPolicy.objects.filter(status=PolicyStatus.EXPIRED, updated_at__lte=cutoff)
 
     deleted = 0
     for policy in qs.iterator():
         try:
-            EncryptedVaultItem.objects.filter(id=policy.vault_item_id).delete()
-            deleted += 1
+            if SelfDestructPolicy.objects.filter(
+                    user=policy.user_id, vault_item_id=policy.vault_item_id,
+                    status=PolicyStatus.ACTIVE).exists():
+                continue
+            gone, _ = EncryptedVaultItem.objects.filter(
+                id=policy.vault_item_id, user=policy.user_id).delete()
+            deleted += bool(gone)
         except Exception as exc:  # pragma: no cover
             logger.warning('Failed to purge vault item %s: %s', policy.vault_item_id, exc)
 
