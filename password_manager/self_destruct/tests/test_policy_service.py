@@ -131,6 +131,23 @@ class PurgeTest(TestCase):
         self.assertEqual(policy_service.evaluate_access(self.item, _FakeRequest()), 'allow')
         self.assertFalse(self._purged())
 
+    def test_a_replacement_that_just_expired_gets_its_own_grace_period(self):
+        self._policy(PolicyStatus.EXPIRED)
+        self._policy(PolicyStatus.EXPIRED, age=timedelta(minutes=5))
+        self.assertFalse(self._purged())
+
+    @override_settings(SELF_DESTRUCT_PASSWORDS_ENABLED=False)
+    def test_nothing_is_deleted_while_the_feature_is_off(self):
+        self._policy(PolicyStatus.EXPIRED)
+        self.assertFalse(self._purged())
+
+    def test_an_expiry_does_not_undo_a_revocation_made_meanwhile(self):
+        self._policy(PolicyStatus.ACTIVE)
+        stale = SelfDestructPolicy.objects.get()
+        SelfDestructPolicy.objects.update(status=PolicyStatus.REVOKED)
+        stale.mark_expired('ttl_expired')
+        self.assertEqual(SelfDestructPolicy.objects.get().status, PolicyStatus.REVOKED)
+
 
 class PurgeLockTest(TransactionTestCase):
     def test_a_policy_saved_while_the_purge_runs_keeps_the_item(self):
@@ -161,6 +178,47 @@ class PurgeLockTest(TransactionTestCase):
         worker.join(timeout=10)
         self.assertEqual(deleted, [0])
         self.assertTrue(EncryptedVaultItem.objects.filter(pk=item.pk).exists())
+
+    def test_policy_changes_wait_for_the_purge(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        client = APIClient()
+        client.force_authenticate(owner)
+
+        def move(url):
+            spare = EncryptedVaultItem.objects.create(
+                user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+            return client.patch(url, {'vault_item_id': str(spare.id)}, format='json')
+
+        for change, expected in (
+                (lambda url: client.post(f'{url}revoke/'), 400),
+                (lambda url: client.patch(url, {'max_uses': 3}, format='json'), 400),
+                (move, 200),
+                (client.delete, 204)):
+            item = EncryptedVaultItem.objects.create(
+                user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+            policy = SelfDestructPolicy.objects.create(
+                user=owner, vault_item_id=item.id, kinds=[PolicyKind.BURN_AFTER_READ],
+                status=PolicyStatus.EXPIRED)
+            answers = []
+
+            def request(change=change, policy=policy, answers=answers):
+                try:
+                    answers.append(change(f'/api/self-destruct/policies/{policy.id}/').status_code)
+                finally:
+                    connections.close_all()
+
+            worker = threading.Thread(target=request)
+            with self.subTest(expected=expected), transaction.atomic():
+                # As the purge does: the item locked, then deleted.
+                EncryptedVaultItem.objects.select_for_update().get(pk=item.pk)
+                worker.start()
+                worker.join(timeout=1)
+                self.assertTrue(worker.is_alive(), 'the change did not wait for the purge')
+                item.delete()
+            worker.join(timeout=10)
+            self.assertEqual(answers, [expected])
 
 
 class PolicyOwnershipTest(TestCase):
@@ -195,7 +253,18 @@ class PolicyOwnershipTest(TestCase):
     def test_a_honeypot_is_not_given_away(self):
         from honeypot_credentials.services import HoneypotService
         honeypot = HoneypotService().create(self.owner, 'Backup admin')
-        self.assertEqual(self._create(honeypot.id).status_code, 201)
+        created = self._create(honeypot.id)
+        self.assertEqual(created.status_code, 201)
+        url = f"/api/self-destruct/policies/{created.json()['id']}/"
+        self.assertEqual(self.client.post(f'{url}revoke/').json()['status'], 'revoked')
+        self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_a_policy_whose_item_is_gone_can_only_be_deleted(self):
+        url = f"/api/self-destruct/policies/{self._create(self.item.id).json()['id']}/"
+        self.item.delete()
+        self.assertEqual(self.client.post(f'{url}revoke/').status_code, 400)
+        self.assertEqual(SelfDestructPolicy.objects.get().status, PolicyStatus.ACTIVE)
+        self.assertEqual(self.client.delete(url).status_code, 204)
 
     def test_a_stored_policy_of_another_user_does_not_lock_the_item(self):
         SelfDestructPolicy.objects.create(

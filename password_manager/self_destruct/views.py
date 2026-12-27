@@ -25,23 +25,42 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return SelfDestructPolicy.objects.filter(user=self.request.user).order_by('-created_at')
 
-    def _save(self, serializer):
-        """Save a policy on one of the caller's own items, under the lock the purge
-        takes (tasks.py), so an item is not deleted once its new policy is accepted."""
-        user = self.request.user
-        item_id = serializer.validated_data.get(
-            'vault_item_id', getattr(serializer.instance, 'vault_item_id', None))
-        with transaction.atomic():
-            item = EncryptedVaultItem.objects.select_for_update().filter(id=item_id, user=user).first()
-            # A honeypot is accepted like an item: a refusal would give it away.
-            if item is None and not HoneypotCredential.objects.filter(id=item_id, user=user).exists():
-                raise ValidationError({'detail': 'Vault item not found.'})
-            serializer.save(user=user)
+    # A policy changes only under the lock the purge takes on its item (tasks.py), so
+    # an item is not deleted once a change that keeps it was accepted.
 
-    perform_create = perform_update = _save
+    def _lock_items(self, *item_ids):
+        """Lock those that are the caller's own items; returns their ids."""
+        return set(EncryptedVaultItem.objects.select_for_update().filter(
+            id__in=item_ids, user=self.request.user).order_by('id').values_list('id', flat=True))
+
+    def _lock_policy_item(self, item_id, *also):
+        # A honeypot is accepted like an item: a refusal would give it away.
+        if item_id not in self._lock_items(item_id, *also) and not HoneypotCredential.objects.filter(
+                id=item_id, user=self.request.user).exists():
+            raise ValidationError({'detail': 'Vault item not found.'})
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        self._lock_policy_item(serializer.validated_data['vault_item_id'])
+        serializer.save(user=self.request.user)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        current = serializer.instance.vault_item_id
+        self._lock_policy_item(serializer.validated_data.get('vault_item_id', current), current)
+        # Read again: saving writes every field, so also a status changed meanwhile.
+        serializer.instance = self.get_object()
+        serializer.save()
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        self._lock_items(instance.vault_item_id)
+        instance.delete()
 
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def revoke(self, request, pk=None):
+        self._lock_policy_item(self.get_object().vault_item_id)
         policy = self.get_object()
         policy.status = PolicyStatus.REVOKED
         policy.last_denied_reason = 'revoked'

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from celery import shared_task
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -58,7 +59,11 @@ def purge_expired_ciphertext() -> int:
     only while the policy that decides access (policy_service) is an expired
     one: not an item with an active policy, nor one whose latest policy the
     owner revoked. That item stays locked, for them to delete.
+
+    Turned off, the feature refuses no read, so nothing is deleted either.
     """
+    if not getattr(settings, 'SELF_DESTRUCT_PASSWORDS_ENABLED', True):
+        return 0
     try:
         from vault.models.vault_models import EncryptedVaultItem
     except Exception:
@@ -71,14 +76,15 @@ def purge_expired_ciphertext() -> int:
     for policy in qs.iterator():
         try:
             with transaction.atomic():
-                # The lock a policy is saved under (views.py): one saved meanwhile
-                # is either seen here or refused, its item gone.
+                # The lock a policy is changed under (views.py): a change made
+                # meanwhile is either seen here or refused, its item gone.
                 item = EncryptedVaultItem.objects.select_for_update().filter(
                     id=policy.vault_item_id, user=policy.user_id).first()
                 policies = SelfDestructPolicy.objects.filter(
                     user=policy.user_id, vault_item_id=policy.vault_item_id)
                 latest = policies.order_by('-updated_at').first()
                 if (item is None or latest is None or latest.status != PolicyStatus.EXPIRED
+                        or latest.updated_at > cutoff
                         or policies.filter(status=PolicyStatus.ACTIVE).exists()):
                     continue
                 item.delete()

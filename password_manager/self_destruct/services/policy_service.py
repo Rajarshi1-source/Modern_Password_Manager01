@@ -118,17 +118,14 @@ def record_access(vault_item, request=None) -> None:
 
     policy.access_count = (policy.access_count or 0) + 1
     policy.last_accessed_at = timezone.now()
-    update_fields = ['access_count', 'last_accessed_at', 'updated_at']
+    policy.save(update_fields=['access_count', 'last_accessed_at', 'updated_at'])
 
     # Burn-after-read: flip to expired the moment we record the first
     # successful access so a concurrent second reader can't race past
     # the check above.
     if PolicyKind.BURN_AFTER_READ in set(policy.kinds or []):
-        policy.status = PolicyStatus.EXPIRED
-        policy.last_denied_reason = 'burned'
-        update_fields.extend(['status', 'last_denied_reason'])
+        policy.mark_expired('burned')
 
-    policy.save(update_fields=update_fields)
     _log_event(policy, 'allow', 'ok', request)
 
 
