@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.db import connection, connections, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from self_destruct.models import (
     PolicyKind,
@@ -86,12 +89,12 @@ class PurgeTest(TestCase):
         self.item = EncryptedVaultItem.objects.create(
             user=self.owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
 
-    def _policy(self, status, user=None):
+    def _policy(self, status, user=None, age=timedelta(hours=2)):
         policy = SelfDestructPolicy.objects.create(
             user=user or self.owner, vault_item_id=self.item.id,
             kinds=[PolicyKind.BURN_AFTER_READ], status=status)
         SelfDestructPolicy.objects.filter(pk=policy.pk).update(
-            updated_at=timezone.now() - timedelta(hours=2))
+            updated_at=timezone.now() - age)
 
     def _purged(self):
         count = purge_expired_ciphertext()
@@ -115,6 +118,90 @@ class PurgeTest(TestCase):
     def test_revoking_a_policy_does_not_delete_the_item(self):
         self._policy(PolicyStatus.REVOKED)
         self.assertFalse(self._purged())
+
+    def test_revoking_a_replacement_policy_does_not_delete_the_item(self):
+        self._policy(PolicyStatus.EXPIRED, age=timedelta(hours=3))
+        self._policy(PolicyStatus.REVOKED)
+        self.assertFalse(self._purged())
+
+    def test_an_item_the_api_still_serves_is_kept(self):
+        # An active policy decides access whatever its age.
+        self._policy(PolicyStatus.ACTIVE, age=timedelta(hours=3))
+        self._policy(PolicyStatus.EXPIRED)
+        self.assertEqual(policy_service.evaluate_access(self.item, _FakeRequest()), 'allow')
+        self.assertFalse(self._purged())
+
+
+class PurgeLockTest(TransactionTestCase):
+    def test_a_policy_saved_while_the_purge_runs_keeps_the_item(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        item = EncryptedVaultItem.objects.create(
+            user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        policy = {'user': owner, 'vault_item_id': item.id, 'kinds': [PolicyKind.BURN_AFTER_READ]}
+        SelfDestructPolicy.objects.create(**policy, status=PolicyStatus.EXPIRED)
+        SelfDestructPolicy.objects.update(updated_at=timezone.now() - timedelta(hours=2))
+        deleted = []
+
+        def purge():
+            try:
+                deleted.append(purge_expired_ciphertext())
+            finally:
+                connections.close_all()
+
+        worker = threading.Thread(target=purge)
+        with transaction.atomic():
+            # As the API saves one: the item locked, then the policy.
+            EncryptedVaultItem.objects.select_for_update().get(pk=item.pk)
+            SelfDestructPolicy.objects.create(**policy)
+            worker.start()
+            worker.join(timeout=1)
+            self.assertTrue(worker.is_alive(), 'the purge did not wait for the policy')
+        worker.join(timeout=10)
+        self.assertEqual(deleted, [0])
+        self.assertTrue(EncryptedVaultItem.objects.filter(pk=item.pk).exists())
+
+
+class PolicyOwnershipTest(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username='owner', password='p' * 12)
+        self.other = User.objects.create_user(username='other', password='p' * 12)
+        self.item, self.others_item = (
+            EncryptedVaultItem.objects.create(
+                user=user, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+            for user in (self.owner, self.other))
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+
+    def _create(self, item_id):
+        return self.client.post('/api/self-destruct/policies/', {
+            'vault_item_id': str(item_id), 'kinds': ['burn']}, format='json')
+
+    def test_a_policy_needs_an_item_of_the_callers_own(self):
+        self.assertEqual(self._create(self.item.id).status_code, 201)
+        foreign, unknown = self._create(self.others_item.id), self._create(uuid.uuid4())
+        self.assertEqual((foreign.status_code, unknown.status_code), (400, 400))
+        self.assertEqual(foreign.json(), unknown.json())
+        self.assertEqual(SelfDestructPolicy.objects.count(), 1)
+
+    def test_a_policy_cannot_be_moved_to_another_users_item(self):
+        url = f"/api/self-destruct/policies/{self._create(self.item.id).json()['id']}/"
+        moved = self.client.patch(url, {'vault_item_id': str(self.others_item.id)}, format='json')
+        self.assertEqual(moved.status_code, 400)
+        self.assertEqual(SelfDestructPolicy.objects.get().vault_item_id, self.item.id)
+        self.assertEqual(self.client.patch(url, {'max_uses': 3}, format='json').status_code, 200)
+
+    def test_a_honeypot_is_not_given_away(self):
+        from honeypot_credentials.services import HoneypotService
+        honeypot = HoneypotService().create(self.owner, 'Backup admin')
+        self.assertEqual(self._create(honeypot.id).status_code, 201)
+
+    def test_a_stored_policy_of_another_user_does_not_lock_the_item(self):
+        SelfDestructPolicy.objects.create(
+            user=self.other, vault_item_id=self.item.id, kinds=[PolicyKind.BURN_AFTER_READ],
+            status=PolicyStatus.EXPIRED)
+        self.assertEqual(self.client.get(f'/api/vault/{self.item.id}/').status_code, 200)
 
 
 class GeofenceTest(TestCase):

@@ -46,6 +46,9 @@ def _policy_for(vault_item, include_inactive: bool = False) -> Optional[SelfDest
     vault_id = getattr(vault_item, 'id', None) or vault_item
     try:
         qs = SelfDestructPolicy.objects.filter(vault_item_id=vault_id)
+        # Only the owner's own policy decides about their item.
+        if getattr(vault_item, 'user_id', None) is not None:
+            qs = qs.filter(user_id=vault_item.user_id)
         if not include_inactive:
             qs = qs.filter(status=PolicyStatus.ACTIVE)
         return qs.order_by('-updated_at').first()

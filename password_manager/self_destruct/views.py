@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from django.db import transaction
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+
+from honeypot_credentials.models import HoneypotCredential
+from vault.models.vault_models import EncryptedVaultItem
 
 from .models import PolicyStatus, SelfDestructEvent, SelfDestructPolicy
 from .serializers import SelfDestructEventSerializer, SelfDestructPolicySerializer
@@ -20,8 +25,20 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return SelfDestructPolicy.objects.filter(user=self.request.user).order_by('-created_at')
 
-    def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
+    def _save(self, serializer):
+        """Save a policy on one of the caller's own items, under the lock the purge
+        takes (tasks.py), so an item is not deleted once its new policy is accepted."""
+        user = self.request.user
+        item_id = serializer.validated_data.get(
+            'vault_item_id', getattr(serializer.instance, 'vault_item_id', None))
+        with transaction.atomic():
+            item = EncryptedVaultItem.objects.select_for_update().filter(id=item_id, user=user).first()
+            # A honeypot is accepted like an item: a refusal would give it away.
+            if item is None and not HoneypotCredential.objects.filter(id=item_id, user=user).exists():
+                raise ValidationError({'detail': 'Vault item not found.'})
+            serializer.save(user=user)
+
+    perform_create = perform_update = _save
 
     @action(detail=True, methods=['post'])
     def revoke(self, request, pk=None):

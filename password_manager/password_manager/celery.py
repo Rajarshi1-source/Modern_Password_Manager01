@@ -410,7 +410,7 @@ app.conf.update(
             'schedule': crontab(minute='*/5'),
         },
         'self-destruct-purge-expired-ciphertext': {
-            'task': 'self_destruct.tasks.purge_expired_ciphertext',
+            'task': 'self_destruct.tasks.purge_owner_expired_items',
             'schedule': crontab(minute=0),
         },
 
