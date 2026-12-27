@@ -844,6 +844,8 @@ spec:
         # self-destruct policy expire: those are deleted within the hour, unless the
         # workers have SELF_DESTRUCT_PASSWORDS_ENABLED=false. Only setting it on the
         # backend too stops the API refusing reads of those items.
+        # Apply this command only with this release's image on beat and the workers: older
+        # ones ignore that setting, and delete without checking the owner or newer policies.
         # /tmp: the root filesystem is read-only.
         - --schedule=/tmp/celerybeat-schedule
         envFrom:

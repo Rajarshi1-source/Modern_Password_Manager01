@@ -14,6 +14,17 @@ from .models import PolicyKind, PolicyStatus, SelfDestructPolicy
 logger = logging.getLogger(__name__)
 
 
+def _limit_reached(policy, now):
+    """The reason this policy's deadline or use limit is over, or None."""
+    kinds = set(policy.kinds or [])
+    if PolicyKind.TTL in kinds and policy.expires_at and policy.expires_at <= now:
+        return 'ttl_expired'
+    if PolicyKind.USE_LIMIT in kinds and policy.max_uses is not None \
+            and policy.access_count >= policy.max_uses:
+        return 'use_limit_exceeded'
+    return None
+
+
 @shared_task(name='self_destruct.tasks.expire_stale_policies')
 def expire_stale_policies() -> int:
     """
@@ -27,15 +38,7 @@ def expire_stale_policies() -> int:
 
     qs = SelfDestructPolicy.objects.filter(status=PolicyStatus.ACTIVE)
     for policy in qs.iterator():
-        kinds = set(policy.kinds or [])
-        reason = None
-
-        if PolicyKind.TTL in kinds and policy.expires_at and policy.expires_at <= now:
-            reason = 'ttl_expired'
-        elif PolicyKind.USE_LIMIT in kinds and policy.max_uses is not None \
-                and policy.access_count >= policy.max_uses:
-            reason = 'use_limit_exceeded'
-
+        reason = _limit_reached(policy, now)
         if reason and policy.mark_expired(reason):
             flipped += 1
 
@@ -68,7 +71,8 @@ def purge_expired_ciphertext() -> int:
     except Exception:
         return 0
 
-    cutoff = timezone.now() - timezone.timedelta(hours=1)
+    now = timezone.now()
+    cutoff = now - timezone.timedelta(hours=1)
     qs = SelfDestructPolicy.objects.filter(status=PolicyStatus.EXPIRED, updated_at__lte=cutoff)
 
     deleted = 0
@@ -86,6 +90,11 @@ def purge_expired_ciphertext() -> int:
                 if (item is None or not policies or policies[0].status != PolicyStatus.EXPIRED
                         or policies[0].updated_at > cutoff
                         or any(p.status == PolicyStatus.ACTIVE for p in policies)):
+                    continue
+                # Its owner has extended it since, or while a worker from before
+                # mark_expired checked for that was expiring it: locked, but kept.
+                if (policies[0].last_denied_reason in ('ttl_expired', 'use_limit_exceeded')
+                        and not _limit_reached(policies[0], now)):
                     continue
                 item.delete()
                 deleted += 1
