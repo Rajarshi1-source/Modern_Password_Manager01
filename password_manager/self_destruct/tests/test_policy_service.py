@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -32,6 +33,18 @@ class _FakeRequest:
     def __init__(self, meta=None):
         self.META = meta or {}
         self.data = {}
+
+
+def _waits_for_a_lock(*workers):
+    """Each of these threads' requests is at a lock another transaction holds."""
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and all(worker.is_alive() for worker in workers):
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted')
+            if cursor.fetchone()[0] >= len(workers):
+                return True
+        time.sleep(0.05)
+    return False
 
 
 class _StubVault:
@@ -137,6 +150,23 @@ class PurgeTest(TestCase):
         self._policy(PolicyStatus.EXPIRED, age=timedelta(minutes=5))
         self.assertFalse(self._purged())
 
+    def test_a_policy_expiring_during_the_purge_gets_its_grace_period(self):
+        self._policy(PolicyStatus.ACTIVE, age=timedelta(hours=3))
+        self._policy(PolicyStatus.EXPIRED)
+        active = SelfDestructPolicy.objects.get(status=PolicyStatus.ACTIVE)
+        expired = []
+
+        def expire_after_the_read(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if '"self_destruct_policies"."updated_at" DESC' in sql and not expired:
+                expired.append(None)
+                expired[0] = active.mark_expired('ttl_expired')
+            return result
+
+        with connection.execute_wrapper(expire_after_the_read):
+            self.assertFalse(self._purged())
+        self.assertEqual(expired, [True])
+
     @override_settings(SELF_DESTRUCT_PASSWORDS_ENABLED=False)
     def test_nothing_is_deleted_while_the_feature_is_off(self):
         self._policy(PolicyStatus.EXPIRED)
@@ -151,6 +181,36 @@ class PurgeTest(TestCase):
 
 
 class PurgeLockTest(TransactionTestCase):
+    def test_changes_to_two_policies_of_one_item_do_not_deadlock(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        item = EncryptedVaultItem.objects.create(
+            user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        active, expired = (SelfDestructPolicy.objects.create(
+            user=owner, vault_item_id=item.id, kinds=[PolicyKind.BURN_AFTER_READ], status=status)
+            for status in (PolicyStatus.ACTIVE, PolicyStatus.EXPIRED))
+        answers = {}
+
+        def request(method, path):
+            try:
+                client = APIClient(raise_request_exception=False)
+                client.force_authenticate(owner)
+                answers[method] = getattr(client, method)(f'/api/self-destruct/policies/{path}').status_code
+            finally:
+                connections.close_all()
+
+        workers = [threading.Thread(target=request, args=args) for args in (
+            ('delete', f'{active.id}/'), ('post', f'{expired.id}/revoke/'))]
+        with transaction.atomic():
+            EncryptedVaultItem.objects.select_for_update().get(pk=item.pk)
+            for started, worker in enumerate(workers, 1):
+                worker.start()
+                self.assertTrue(_waits_for_a_lock(*workers[:started]))
+        for worker in workers:
+            worker.join(timeout=10)
+        self.assertEqual(answers, {'delete': 204, 'post': 200})
+
     def test_only_one_of_two_simultaneous_reads_passes_a_single_use_policy(self):
         if connection.vendor == 'sqlite':
             self.skipTest('needs row locks; runs against Postgres in CI')
@@ -173,8 +233,7 @@ class PurgeLockTest(TransactionTestCase):
         with transaction.atomic():
             self.assertEqual(policy_service.evaluate_access(item, _FakeRequest()), 'allow')
             worker.start()
-            worker.join(timeout=1)
-            self.assertTrue(worker.is_alive(), 'the second read did not wait for the first')
+            self.assertTrue(_waits_for_a_lock(worker), 'the second read did not wait for the first')
         worker.join(timeout=10)
         self.assertEqual(answers, [410])
 
@@ -210,8 +269,7 @@ class PurgeLockTest(TransactionTestCase):
                 SelfDestructPolicy.objects.select_for_update().get(pk=policy.pk)
                 list(EncryptedVaultItem.objects.select_for_update().order_by('id'))
                 worker.start()
-                worker.join(timeout=1)
-                self.assertTrue(worker.is_alive(), 'the revocation did not wait for the move')
+                self.assertTrue(_waits_for_a_lock(worker), 'the revocation did not wait for the move')
                 SelfDestructPolicy.objects.filter(pk=policy.pk).update(vault_item_id=new.id)
             worker.join(timeout=10)
         self.assertEqual((answers, locked), ([200], [new.id]))
@@ -239,8 +297,7 @@ class PurgeLockTest(TransactionTestCase):
             EncryptedVaultItem.objects.select_for_update().get(pk=item.pk)
             SelfDestructPolicy.objects.create(**policy)
             worker.start()
-            worker.join(timeout=1)
-            self.assertTrue(worker.is_alive(), 'the purge did not wait for the policy')
+            self.assertTrue(_waits_for_a_lock(worker), 'the purge did not wait for the policy')
         worker.join(timeout=10)
         self.assertEqual(deleted, [0])
         self.assertTrue(EncryptedVaultItem.objects.filter(pk=item.pk).exists())
@@ -280,8 +337,7 @@ class PurgeLockTest(TransactionTestCase):
                 # As the purge does: the item locked, then deleted.
                 EncryptedVaultItem.objects.select_for_update().get(pk=item.pk)
                 worker.start()
-                worker.join(timeout=1)
-                self.assertTrue(worker.is_alive(), 'the change did not wait for the purge')
+                self.assertTrue(_waits_for_a_lock(worker), 'the change did not wait for the purge')
                 item.delete()
             worker.join(timeout=10)
             self.assertEqual(answers, [expected])
@@ -354,6 +410,15 @@ class PolicyOwnershipTest(TestCase):
                 self.assertEqual(purge_expired_ciphertext(), 0)
                 self.assertEqual(self.client.get(f'/api/vault/{self.item.id}/').status_code, 410)
                 transaction.set_rollback(True)
+
+    def test_removing_an_overridden_policy_does_not_cancel_the_deciding_one(self):
+        old, deciding = (SelfDestructPolicy.objects.create(
+            user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.BURN_AFTER_READ],
+            status=PolicyStatus.EXPIRED) for _ in range(2))
+        SelfDestructPolicy.objects.filter(pk=old.pk).update(updated_at=timezone.now() - timedelta(hours=3))
+        SelfDestructPolicy.objects.filter(pk=deciding.pk).update(updated_at=timezone.now() - timedelta(hours=2))
+        self.assertEqual(self.client.delete(f'/api/self-destruct/policies/{old.id}/').status_code, 204)
+        self.assertEqual(purge_expired_ciphertext(), 1)
 
     def test_a_honeypot_is_not_given_away(self):
         from honeypot_credentials.services import HoneypotService

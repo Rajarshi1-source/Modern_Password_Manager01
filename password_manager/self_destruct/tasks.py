@@ -79,12 +79,13 @@ def purge_expired_ciphertext() -> int:
                 # meanwhile is either seen here or refused, its item gone.
                 item = EncryptedVaultItem.objects.select_for_update().filter(
                     id=policy.vault_item_id, user=policy.user_id).first()
-                policies = SelfDestructPolicy.objects.filter(
-                    user=policy.user_id, vault_item_id=policy.vault_item_id)
-                latest = policies.order_by('-updated_at').first()
-                if (item is None or latest is None or latest.status != PolicyStatus.EXPIRED
-                        or latest.updated_at > cutoff
-                        or policies.filter(status=PolicyStatus.ACTIVE).exists()):
+                # Read in one query: a policy can expire without that lock, and between
+                # two queries it would count neither as active nor as just expired.
+                policies = list(SelfDestructPolicy.objects.filter(
+                    user=policy.user_id, vault_item_id=policy.vault_item_id).order_by('-updated_at'))
+                if (item is None or not policies or policies[0].status != PolicyStatus.EXPIRED
+                        or policies[0].updated_at > cutoff
+                        or any(p.status == PolicyStatus.ACTIVE for p in policies)):
                     continue
                 item.delete()
                 deleted += 1
