@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       deployment_target:
-        description: 'Deployment target. Production ROLLS BACK: once a vault key has been replaced, not to a release without migration auth_module/0028'
+        description: 'Deployment target. Production ROLLS BACK: once a vault key has been replaced, not to a release without migration auth_module/0028; without 0029, support must not unlock accounts until it is rolled forward'
         required: true
         default: 'staging'
         type: choice
@@ -646,6 +646,16 @@ jobs:
 
           kubectl rollout status deployment/backend -n password-manager-staging --timeout=300s
 
+          # Beat too, if staging runs it: a release's new periodic tasks, such as the
+          # sweep of waiting recovery notices, are scheduled only by its own beat.
+          beat=$(kubectl get deployment/celery-beat -n password-manager-staging --ignore-not-found -o name)
+          if [ -n "${beat}" ]; then
+            kubectl set image deployment/celery-beat \
+              celery-beat=${{ needs.setup.outputs.backend_image }}:${{ github.sha }} \
+              -n password-manager-staging
+            kubectl rollout status deployment/celery-beat -n password-manager-staging --timeout=300s
+          fi
+
       # Same opt-in Tor handling as deploy-production. k8s/tor.yaml is applied
       # by the operator and is not part of the staging manifests, so these
       # Deployments may legitimately not exist — but when they DO, a release
@@ -1002,8 +1012,9 @@ jobs:
       # stop the safe ones, or fail when the backend it asks is the one that is down.
       # The same goes for a target without auth_module/0029: it does not send recovery
       # notices still waiting in the outbox. Their rows stay, and go out once it is rolled
-      # forward; do that before support unlocks an account whose notice came late, since
-      # the older unlock does not know when the recovery itself was.
+      # forward. Do that before support unlocks ANY account: the older unlock sees neither a
+      # recovery still waiting there nor when a late notice's recovery was, so it can leave
+      # an attacker's recovery factor active, and nothing shows support which accounts have one.
       - name: Rollback deployments
         run: |
           kubectl rollout undo deployment/backend -n password-manager
