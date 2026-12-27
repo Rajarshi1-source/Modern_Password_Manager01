@@ -14,6 +14,8 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -162,6 +164,42 @@ class CrashAfterCommitTests(TransactionTestCase):
                 worker.join(10)
         self.assertIsNone(deliver_pending_notice(pending.pk))
         self.assertEqual((RecoveryNotice.objects.count(), len(mail.outbox)), (1, 1))
+
+    @skipUnless(connection.features.has_select_for_update_skip_locked, 'needs SKIP LOCKED')
+    def test_an_unlock_does_not_go_past_a_notice_a_worker_is_writing(self):
+        link = recovery_notice.create_notice(self.user, 'reset_completed').cancel_link
+        self.assertTrue(cancel_from_notice(link.split('notice=')[1]))
+        pending = PendingRecoveryNotice.objects.create(user=self.user, event='recovery_completed')
+        holding, release = threading.Event(), threading.Event()
+
+        def worker_with_the_row():
+            try:
+                with transaction.atomic():
+                    PendingRecoveryNotice.objects.select_for_update().get(pk=pending.pk)
+                    holding.set()
+                    release.wait(10)
+            finally:
+                connection.close()
+
+        def unlock():
+            call_command('unlock_recovery_locked_account', 'owner', '--operator', 'agent-7',
+                         '--reason', 'ticket 42', '--revoke-last-recovery-factor')
+
+        worker = threading.Thread(target=worker_with_the_row)
+        worker.start()
+        try:
+            self.assertTrue(holding.wait(10))
+            with self.assertRaisesRegex(CommandError, 'try again'):
+                unlock()
+        finally:
+            release.set()
+            worker.join(10)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+        with patch.object(deliver_recovery_notice, 'apply_async'):
+            unlock()
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
 
 
 @override_settings(EMAIL_BACKEND=LOCMEM)

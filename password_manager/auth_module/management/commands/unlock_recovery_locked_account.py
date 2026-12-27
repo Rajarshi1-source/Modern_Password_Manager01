@@ -11,7 +11,11 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from auth_module.models import RecoveryNotice
-from auth_module.recovery_notice import leaves_no_recovery_factor, unlock_locked_account
+from auth_module.recovery_notice import (
+    leaves_no_recovery_factor,
+    unlock_locked_account,
+    write_waiting_notices,
+)
 
 
 class Command(BaseCommand):
@@ -37,6 +41,9 @@ class Command(BaseCommand):
                 raise CommandError('the account is not locked')
             if not RecoveryNotice.objects.filter(user=user, locked_account=True).exists():
                 raise CommandError('the account was not locked from a recovery notice; refusing')
+            # Before anything is worked out from the notices, here and in the unlock.
+            if not write_waiting_notices(user):
+                raise CommandError('a notice of this account is being written right now; try again')
             if leaves_no_recovery_factor(user) and not opts['revoke_last_recovery_factor']:
                 raise CommandError(
                     'no recovery factor would remain: whoever caused the lock may hold every one '
