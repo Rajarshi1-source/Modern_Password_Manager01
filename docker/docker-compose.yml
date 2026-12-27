@@ -436,7 +436,8 @@ services:
     # The first start after that scheduler runs every periodic task, overdue work
     # included: run manage.py check_time_lock_backlog, check_honeypot_backlog and
     # check_deaddrop_backlog before it. They do not count vault items whose owner let a
-    # self-destruct policy expire: those are deleted within the hour.
+    # self-destruct policy expire: those are deleted within the hour, unless the
+    # workers have SELF_DESTRUCT_PASSWORDS_ENABLED=false, which also lifts the policies.
     command: celery -A password_manager beat -l info --schedule /tmp/celerybeat-schedule
 
     # The code is the image's own copy (built and scanned in CI), never a host
