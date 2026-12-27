@@ -219,11 +219,11 @@ class DeliveryTests(TestCase):
         self.assertEqual(str(RecoveryNotice.objects.get().pk), first)
         self.assertEqual(len(mail.outbox), 1)
 
-    def test_a_mail_outage_is_retried_with_a_new_link_on_the_same_notice(self):
+    def test_a_mail_outage_is_retried_with_the_same_link(self):
         pending = self._pending()
         with patch('auth_module.recovery_notice.send_mail', return_value=0) as failed:
             drain_pending_recovery_notices()
-        lost = re.search(r'notice=([A-Za-z0-9_\-]+)', failed.call_args.args[1]).group(1)
+        first = re.search(r'notice=([A-Za-z0-9_\-]+)', failed.call_args.args[1]).group(1)
         pending.refresh_from_db()
         self.assertGreater(pending.next_attempt_at, timezone.now())
         written = RecoveryNotice.objects.get()  # already shown in the app
@@ -231,7 +231,29 @@ class DeliveryTests(TestCase):
         drain_pending_recovery_notices()
         self.assertEqual(RecoveryNotice.objects.get().pk, written.pk)
         self.assertFalse(PendingRecoveryNotice.objects.exists())
-        self.assertFalse(cancel_from_notice(lost))
+        self.assertEqual(_link_token(mail.outbox[0]), first)
+        self.assertTrue(cancel_from_notice(first))
+
+    def test_a_link_that_arrived_works_though_its_retry_fails(self):
+        self._pending()
+        # The mail server took it, but the worker died before it could note that.
+        with patch('auth_module.recovery_notice.send_mail', side_effect=Crash) as accepted, \
+                self.assertRaises(Crash):
+            drain_pending_recovery_notices()
+        arrived = re.search(r'notice=([A-Za-z0-9_\-]+)', accepted.call_args.args[1]).group(1)
+        _make_due()
+        with patch('auth_module.recovery_notice.send_mail', return_value=0) as retry:
+            drain_pending_recovery_notices()
+        retry.assert_called_once()
+        self.assertTrue(cancel_from_notice(arrived))
+
+    def test_a_retry_after_the_secret_key_changed_sends_a_link_that_works(self):
+        self._pending()
+        with patch('auth_module.recovery_notice.send_mail', return_value=0):
+            drain_pending_recovery_notices()
+        _make_due()
+        with override_settings(SECRET_KEY='another-key-for-this-test'):
+            drain_pending_recovery_notices()
         self.assertTrue(cancel_from_notice(_link_token(mail.outbox[0])))
 
     def test_the_email_is_retried_until_the_link_would_have_closed(self):
@@ -249,11 +271,11 @@ class DeliveryTests(TestCase):
         self.assertFalse(PendingRecoveryNotice.objects.exists())
         self.assertFalse(RecoveryNotice.objects.get().email_sent)
 
-    def test_a_send_that_outlived_its_lease_does_not_count_for_the_newer_link(self):
+    def test_a_send_that_outlived_its_lease_counts_and_is_not_repeated(self):
         self._pending()
 
         def slow_send(*args, **kwargs):
-            # The lease ends, and another worker replaces the link but cannot send it.
+            # The lease ends, and another worker takes the row but cannot send it.
             _make_due()
             with patch('auth_module.recovery_notice.send_mail', return_value=0) as second:
                 drain_pending_recovery_notices()
@@ -262,14 +284,13 @@ class DeliveryTests(TestCase):
 
         with patch('auth_module.recovery_notice.send_mail', side_effect=slow_send) as first:
             drain_pending_recovery_notices()
-        dead = re.search(r'notice=([A-Za-z0-9_\-]+)', first.call_args.args[1]).group(1)
-        self.assertFalse(RecoveryNotice.objects.get().email_sent)
+        sent = re.search(r'notice=([A-Za-z0-9_\-]+)', first.call_args.args[1]).group(1)
+        self.assertTrue(RecoveryNotice.objects.get().email_sent)
         _make_due()
         drain_pending_recovery_notices()
-        self.assertTrue(RecoveryNotice.objects.get().email_sent)
         self.assertFalse(PendingRecoveryNotice.objects.exists())
-        self.assertFalse(cancel_from_notice(dead))
-        self.assertTrue(cancel_from_notice(_link_token(mail.outbox[0])))
+        self.assertEqual(mail.outbox, [])
+        self.assertTrue(cancel_from_notice(sent))
 
     def test_an_email_that_raises_is_retried_and_given_up_on_like_one_not_sent(self):
         from celery.exceptions import SoftTimeLimitExceeded
