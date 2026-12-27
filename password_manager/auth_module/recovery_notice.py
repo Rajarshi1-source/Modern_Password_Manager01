@@ -445,7 +445,7 @@ def _lock_period(user):
     # the two counts as enrolled after the recovery.
     happened = current.aggregate(first=Min('occurred_at'))['first']
     if happened is not None:
-        since = min(since, happened)
+        since = min(since, happened - NOTICE_LAG)
     # Support's unlock records its own time too (its audit entry, written with it).
     # If that unlock is in the period, whoever got it may have replaced the key and
     # enrolled a factor long before its notice was written, however late that was.
