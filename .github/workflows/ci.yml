@@ -647,7 +647,9 @@ jobs:
           kubectl rollout status deployment/backend -n password-manager-staging --timeout=300s
 
           # Beat too, if staging runs it: a release's new periodic tasks, such as the
-          # sweep of waiting recovery notices, are scheduled only by its own beat.
+          # sweep of waiting recovery notices, are scheduled only by its own beat. This
+          # changes only the image: a Deployment whose command still names
+          # DatabaseScheduler cannot start until k8s/deployment.yaml is applied again.
           beat=$(kubectl get deployment/celery-beat -n password-manager-staging --ignore-not-found -o name)
           if [ -n "${beat}" ]; then
             kubectl set image deployment/celery-beat \

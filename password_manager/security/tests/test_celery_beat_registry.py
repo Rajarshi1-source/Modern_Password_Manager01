@@ -151,6 +151,21 @@ class CeleryBeatScheduleRegistryTests(SimpleTestCase):
             'assuming the package path. Unresolved: {}'.format(unresolved),
         )
 
+    def test_deployed_beat_commands_can_start(self):
+        """Beat exits at once with the scheduler of an app that is not installed,
+        and then nothing in the schedule runs."""
+        from django.apps import apps
+
+        repo = settings.BASE_DIR.parent
+        for name in ('docker-compose.yml', 'docker/docker-compose.yml', 'k8s/deployment.yaml'):
+            with self.subTest(name):
+                commands = [line for line in (repo / name).read_text(encoding='utf-8').splitlines()
+                            if not line.lstrip().startswith('#')]
+                if not apps.is_installed('django_celery_beat'):
+                    self.assertNotIn('django_celery_beat', '\n'.join(commands))
+                # Its state file; the root filesystem is read-only.
+                self.assertIn('/tmp/celerybeat-schedule', '\n'.join(commands))  # nosec B108
+
     def test_genetic_and_dna_entries_resolve(self):
         """The three entries this module was written for, named explicitly.
 

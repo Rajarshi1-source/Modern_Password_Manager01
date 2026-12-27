@@ -836,8 +836,10 @@ spec:
         - password_manager
         - beat
         - --loglevel=info
-        - --scheduler
-        - django_celery_beat.schedulers:DatabaseScheduler
+        # Celery's own scheduler: the schedule is all in celery.py, and django_celery_beat
+        # is not an installed app, so beat cannot start with its DatabaseScheduler.
+        # /tmp: the root filesystem is read-only.
+        - --schedule=/tmp/celerybeat-schedule
         envFrom:
         - configMapRef:
             name: app-config
