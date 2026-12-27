@@ -71,35 +71,39 @@ def purge_expired_ciphertext() -> int:
     except Exception:
         return 0
 
-    now = timezone.now()
-    cutoff = now - timezone.timedelta(hours=1)
-    qs = SelfDestructPolicy.objects.filter(status=PolicyStatus.EXPIRED, updated_at__lte=cutoff)
+    cutoff = timezone.now() - timezone.timedelta(hours=1)
+    # Each item once, however many old policies it has; none whose item is already gone.
+    candidates = SelfDestructPolicy.objects.filter(
+        status=PolicyStatus.EXPIRED, updated_at__lte=cutoff,
+        vault_item_id__in=EncryptedVaultItem.objects.values('id'),
+    ).order_by().values_list('user_id', 'vault_item_id').distinct()
 
     deleted = 0
-    for policy in qs.iterator():
+    for user_id, item_id in candidates.iterator():
         try:
             with transaction.atomic():
                 # The lock a policy is changed under (views.py): a change made
                 # meanwhile is either seen here or refused, its item gone.
                 item = EncryptedVaultItem.objects.select_for_update().filter(
-                    id=policy.vault_item_id, user=policy.user_id).first()
+                    id=item_id, user=user_id).first()
                 # Read in one query: a policy can expire without that lock, and between
                 # two queries it would count neither as active nor as just expired.
                 policies = list(SelfDestructPolicy.objects.filter(
-                    user=policy.user_id, vault_item_id=policy.vault_item_id).order_by('-updated_at'))
+                    user=user_id, vault_item_id=item_id).order_by('-updated_at'))
                 if (item is None or not policies or policies[0].status != PolicyStatus.EXPIRED
                         or policies[0].updated_at > cutoff
                         or any(p.status == PolicyStatus.ACTIVE for p in policies)):
                     continue
                 # Its owner has extended it since, or while a worker from before
-                # mark_expired checked for that was expiring it: locked, but kept.
+                # mark_expired checked for that was expiring it: locked, but kept until
+                # the grace period after the new limit is over too.
                 if (policies[0].last_denied_reason in ('ttl_expired', 'use_limit_exceeded')
-                        and not _limit_reached(policies[0], now)):
+                        and not _limit_reached(policies[0], cutoff)):
                     continue
                 item.delete()
                 deleted += 1
         except Exception as exc:  # pragma: no cover
-            logger.warning('Failed to purge vault item %s: %s', policy.vault_item_id, exc)
+            logger.warning('Failed to purge vault item %s: %s', item_id, exc)
 
     if deleted:
         logger.info('purge_expired_ciphertext: deleted %s items', deleted)
