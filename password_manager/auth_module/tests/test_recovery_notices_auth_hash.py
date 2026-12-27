@@ -747,21 +747,25 @@ class UnlockLockedAccountTests(TestCase):
 
     def test_a_factor_enrolled_while_an_outage_held_up_the_notice_is_revoked(self):
         # Recovered at T; a factor is enrolled at T+5 min; the notice is delivered
-        # at T+5 h, past NOTICE_LAG. The notice's own event time bounds the period.
+        # at T+5 h, past NOTICE_LAG. The notice's own event time bounds the period,
+        # with the same margin: another was enrolled on a server whose clock is behind.
         from auth_module.models import PendingRecoveryNotice
         from auth_module.recovery_notice import cancel_from_notice
         from auth_module.tasks import drain_pending_recovery_notices
         self._vault()
         owners = self._factor('passkey')
         enrolled = self._factor('recovery_key', age=timedelta(hours=5) - timedelta(minutes=5))
+        skewed = self._factor('social_mesh', age=timedelta(hours=5) + timedelta(minutes=30))
         PendingRecoveryNotice.objects.create(
             user=self.user, event='reset_completed', occurred_at=timezone.now() - timedelta(hours=5))
         drain_pending_recovery_notices()
         self.assertTrue(cancel_from_notice(re.search(self.TOKEN, mail.outbox[-1].body).group(1)))
         self._unlock()
         enrolled.refresh_from_db()
+        skewed.refresh_from_db()
         owners.refresh_from_db()
-        self.assertEqual((enrolled.status, owners.status), ('revoked', 'active'))
+        self.assertEqual((enrolled.status, skewed.status, owners.status),
+                         ('revoked', 'revoked', 'active'))
 
     def test_acknowledging_an_old_unlock_late_does_not_cost_the_owner_a_factor(self):
         # The unlock's notice was lost, so the acknowledgement records one. A
