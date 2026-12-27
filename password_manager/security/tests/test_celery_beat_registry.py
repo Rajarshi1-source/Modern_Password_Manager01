@@ -157,6 +157,8 @@ class CeleryBeatScheduleRegistryTests(SimpleTestCase):
         from django.apps import apps
 
         repo = settings.BASE_DIR.parent
+        if not (repo / 'docker-compose.yml').exists():
+            self.skipTest('no deploy files: a container has only password_manager/')
         for name in ('docker-compose.yml', 'docker/docker-compose.yml', 'k8s/deployment.yaml'):
             with self.subTest(name):
                 commands = [line for line in (repo / name).read_text(encoding='utf-8').splitlines()
