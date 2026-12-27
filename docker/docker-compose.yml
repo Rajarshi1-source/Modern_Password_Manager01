@@ -437,7 +437,8 @@ services:
     # included: run manage.py check_time_lock_backlog, check_honeypot_backlog and
     # check_deaddrop_backlog before it. They do not count vault items whose owner let a
     # self-destruct policy expire: those are deleted within the hour, unless the
-    # workers have SELF_DESTRUCT_PASSWORDS_ENABLED=false, which also lifts the policies.
+    # workers have SELF_DESTRUCT_PASSWORDS_ENABLED=false. Only setting it on the
+    # backend too stops the API refusing reads of those items.
     command: celery -A password_manager beat -l info --schedule /tmp/celerybeat-schedule
 
     # The code is the image's own copy (built and scanned in CI), never a host

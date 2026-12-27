@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection, connections, transaction
@@ -20,6 +21,7 @@ from self_destruct.models import (
 from self_destruct.services import policy_service
 from self_destruct.services.geofence import GeofenceEvaluator, haversine_m
 from self_destruct.tasks import expire_stale_policies, purge_expired_ciphertext
+from self_destruct.views import SelfDestructPolicyViewSet
 from vault.models.vault_models import EncryptedVaultItem
 
 User = get_user_model()
@@ -150,6 +152,44 @@ class PurgeTest(TestCase):
 
 
 class PurgeLockTest(TransactionTestCase):
+    def test_a_policy_moved_during_its_revocation_is_revoked_under_its_new_items_lock(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        old, new = (EncryptedVaultItem.objects.create(
+            user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+            for _ in range(2))
+        policy = SelfDestructPolicy.objects.create(
+            user=owner, vault_item_id=old.id, kinds=[PolicyKind.BURN_AFTER_READ],
+            status=PolicyStatus.EXPIRED)
+        client = APIClient()
+        client.force_authenticate(owner)
+        lock_items = SelfDestructPolicyViewSet._lock_items
+        locked, answers = [], []
+
+        def record(view, *item_ids):
+            locked.extend(lock_items(view, *item_ids))
+            return set(locked)
+
+        def revoke():
+            try:
+                answers.append(client.post(f'/api/self-destruct/policies/{policy.id}/revoke/').status_code)
+            finally:
+                connections.close_all()
+
+        worker = threading.Thread(target=revoke)
+        with patch.object(SelfDestructPolicyViewSet, '_lock_items', record):
+            with transaction.atomic():
+                # As the API moves one: the policy locked, then both items.
+                SelfDestructPolicy.objects.select_for_update().get(pk=policy.pk)
+                list(EncryptedVaultItem.objects.select_for_update().order_by('id'))
+                worker.start()
+                worker.join(timeout=1)
+                self.assertTrue(worker.is_alive(), 'the revocation did not wait for the move')
+                SelfDestructPolicy.objects.filter(pk=policy.pk).update(vault_item_id=new.id)
+            worker.join(timeout=10)
+        self.assertEqual((answers, locked), ([200], [new.id]))
+
     def test_a_policy_saved_while_the_purge_runs_keeps_the_item(self):
         if connection.vendor == 'sqlite':
             self.skipTest('needs row locks; runs against Postgres in CI')
@@ -249,6 +289,23 @@ class PolicyOwnershipTest(TestCase):
         self.assertEqual(moved.status_code, 400)
         self.assertEqual(SelfDestructPolicy.objects.get().vault_item_id, self.item.id)
         self.assertEqual(self.client.patch(url, {'max_uses': 3}, format='json').status_code, 200)
+
+    def test_a_deadline_extended_during_the_sweep_is_not_expired(self):
+        policy = SelfDestructPolicy.objects.create(
+            user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.TTL],
+            expires_at=timezone.now() - timedelta(minutes=1))
+        mark_expired = SelfDestructPolicy.mark_expired
+
+        def extend_first(stale, reason):
+            extended = self.client.patch(f'/api/self-destruct/policies/{policy.id}/', {
+                'expires_at': (timezone.now() + timedelta(days=1)).isoformat()}, format='json')
+            self.assertEqual(extended.status_code, 200)
+            mark_expired(stale, reason)
+
+        with patch.object(SelfDestructPolicy, 'mark_expired', extend_first):
+            expire_stale_policies()
+        policy.refresh_from_db()
+        self.assertEqual(policy.status, PolicyStatus.ACTIVE)
 
     def test_a_honeypot_is_not_given_away(self):
         from honeypot_credentials.services import HoneypotService
