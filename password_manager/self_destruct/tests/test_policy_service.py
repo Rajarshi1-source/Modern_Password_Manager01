@@ -82,6 +82,20 @@ class TTLPolicyTest(TestCase):
         # Second read must be denied.
         self.assertEqual(policy_service.evaluate_access(self.vault, _FakeRequest()), 'burned')
 
+    def test_a_read_allowed_by_a_policy_added_meanwhile_is_counted(self):
+        added = []
+
+        def add_after_the_first_look(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if 'FROM "self_destruct_policies"' in sql and not added:
+                added.append(None)
+                added[0] = self._policy(kinds=[PolicyKind.BURN_AFTER_READ])
+            return result
+
+        with connection.execute_wrapper(add_after_the_first_look):
+            self.assertEqual(policy_service.evaluate_access(self.vault, _FakeRequest()), 'allow')
+        self.assertEqual(policy_service.evaluate_access(self.vault, _FakeRequest()), 'burned')
+
     def test_use_limit_enforced(self):
         self._policy(kinds=[PolicyKind.USE_LIMIT], max_uses=2)
         req = _FakeRequest()
@@ -417,8 +431,41 @@ class PolicyOwnershipTest(TestCase):
             status=PolicyStatus.EXPIRED) for _ in range(2))
         SelfDestructPolicy.objects.filter(pk=old.pk).update(updated_at=timezone.now() - timedelta(hours=3))
         SelfDestructPolicy.objects.filter(pk=deciding.pk).update(updated_at=timezone.now() - timedelta(hours=2))
-        self.assertEqual(self.client.delete(f'/api/self-destruct/policies/{old.id}/').status_code, 204)
-        self.assertEqual(purge_expired_ciphertext(), 1)
+        url = f'/api/self-destruct/policies/{old.id}/'
+        for change, method, path, expected in (
+                ('revoke', self.client.post, f'{url}revoke/', 200), ('delete', self.client.delete, url, 204)):
+            with self.subTest(change), transaction.atomic():
+                self.assertEqual(method(path).status_code, expected)
+                self.assertEqual(purge_expired_ciphertext(), 1)
+                transaction.set_rollback(True)
+
+    def test_revoking_the_deciding_policy_keeps_the_item(self):
+        for age in (3, 2):
+            deciding = SelfDestructPolicy.objects.create(
+                user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.BURN_AFTER_READ],
+                status=PolicyStatus.EXPIRED)
+            SelfDestructPolicy.objects.filter(pk=deciding.pk).update(
+                updated_at=timezone.now() - timedelta(hours=age))
+        self.client.post(f'/api/self-destruct/policies/{deciding.id}/revoke/')
+        self.assertEqual(purge_expired_ciphertext(), 0)
+
+    def test_an_expired_policy_extended_since_does_not_delete_the_item(self):
+        now = timezone.now()
+        for reason, limit, extended in (
+                ('ttl_expired', {'kinds': ['ttl'], 'expires_at': now - timedelta(hours=3)},
+                 {'expires_at': (now + timedelta(days=1)).isoformat()}),
+                ('use_limit_exceeded', {'kinds': ['use_limit'], 'max_uses': 1, 'access_count': 1},
+                 {'max_uses': 5})):
+            for change, deleted in ((extended, 0), ({}, 1)):
+                with self.subTest(reason, deleted=deleted), transaction.atomic():
+                    policy = SelfDestructPolicy.objects.create(
+                        user=self.owner, vault_item_id=self.item.id, status=PolicyStatus.EXPIRED,
+                        last_denied_reason=reason, **limit)
+                    self.assertEqual(self.client.patch(
+                        f'/api/self-destruct/policies/{policy.id}/', change, format='json').status_code, 200)
+                    SelfDestructPolicy.objects.update(updated_at=now - timedelta(hours=2))
+                    self.assertEqual(purge_expired_ciphertext(), deleted)
+                    transaction.set_rollback(True)
 
     def test_a_honeypot_is_not_given_away(self):
         from honeypot_credentials.services import HoneypotService

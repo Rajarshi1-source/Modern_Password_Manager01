@@ -85,10 +85,14 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
     def revoke(self, request, pk=None):
         policy = self._lock_policy()
         self._lock_policy_item(policy.vault_item_id)
+        self._retire_expired(policy)
+        fields = ['status', 'last_denied_reason']
+        # One already over keeps its age, so as not to override a newer one that decides.
+        if policy.status == PolicyStatus.ACTIVE:
+            fields.append('updated_at')
         policy.status = PolicyStatus.REVOKED
         policy.last_denied_reason = 'revoked'
-        policy.save(update_fields=['status', 'last_denied_reason', 'updated_at'])
-        self._retire_expired(policy)
+        policy.save(update_fields=fields)
         return Response(self.get_serializer(policy).data)
 
 

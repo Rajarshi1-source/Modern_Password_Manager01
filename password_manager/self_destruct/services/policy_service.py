@@ -74,6 +74,9 @@ def evaluate_access(vault_item, request=None) -> str:
             return reason
         if inactive is not None and inactive.status == PolicyStatus.REVOKED:
             return 'revoked'
+        if inactive is not None:
+            # Added since the first look: it must be locked, checked and counted too.
+            return evaluate_access(vault_item, request)
         return 'allow'  # no policy attached, normal credential.
 
     if policy.status == PolicyStatus.REVOKED:
