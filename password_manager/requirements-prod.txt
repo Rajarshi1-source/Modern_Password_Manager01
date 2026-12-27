@@ -4,22 +4,22 @@ djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 
 # Auth & Security
-django-allauth==65.14.1
-dj-rest-auth==7.0.1
+django-allauth==65.19.7
+dj-rest-auth==7.2.0
 cryptography==50.0.2  # fixes GHSA-537c-gmf6-5ccf (bundled OpenSSL), CVE-2026-69247 and the x509.verification advisories; see requirements.txt's cryptography block for the pyOpenSSL/fido2 compatibility rationale. pyOpenSSL is not itself a dependency in this file.
 argon2-cffi==21.3.0
 pycryptodome>=3.20.0
 PyJWT==2.15.1
-pyotp==2.10.0
+pyotp==2.12.5
 
 # Async & Messaging
-celery==5.6.3
+celery==5.7.0
 redis==7.0.1
 django-celery-beat==2.9.0
 django_celery_results==2.6.0
 
 # Database — psycopg3
-psycopg[binary]==3.2.4
+psycopg[binary]==3.3.10
 
 # Channels / WebSockets
 channels==4.3.2
@@ -28,22 +28,22 @@ daphne==4.2.3  # GHSA-rrc9-mx66-ffcm (CVE-2026-44545): unbounded WebSocket frame
 
 # Cloud & Notifications
 firebase-admin==5.3.0
-sendgrid>=6.11.0
-twilio>=8.0.0
+sendgrid>=6.12.5
+twilio>=9.14.1
 
 # Web & API
-requests==2.33.0
+requests==2.34.2
 # Snyk SNYK-PYTHON-URLLIB3-* — bumped 2.6.3 → 2.7.0 alongside the
 # matching pin in requirements.txt (PR #239). All other pins
 # (-core, -lock, ml_dark_web -lock) are bumped in this same commit
 # so the production image (which installs requirements-prod.txt)
 # actually ships the fixed version, not the pre-bump 2.6.3.
-urllib3==2.8.0
+urllib3==2.8.1
 
 # Servers
 gunicorn>=21.2.0
-uvicorn[standard]>=0.24.0
-whitenoise>=6.6.0
+uvicorn[standard]>=0.54.0
+whitenoise>=6.12.0
 
 # Monitoring
 sentry-sdk>=1.40.0

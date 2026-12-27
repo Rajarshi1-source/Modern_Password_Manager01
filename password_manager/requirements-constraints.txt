@@ -3,12 +3,12 @@
 Django==5.2.20
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
-celery==5.6.3
+celery==5.7.0
 redis==7.0.1
 scrapy>=2.15.0
-selenium>=4.39.0
+selenium>=4.55.0
 PyJWT==2.15.1
-requests==2.33.0
+requests==2.34.2
 
 # Fixes for pyasn1 / pyasn1-modules compatibility (match service-identity / google-auth needs)
 pyasn1==0.6.5  # GHSA-8ppf-4f7h-5ppj / GHSA-m4p7-r5rc-7g4j / GHSA-hm4w-wwcw-mr6r: ASN.1 decoding DoS, fixed 0.6.4; + CVE-2026-119194/-119195/-119196/-119197 (GHSA-fm9c-5rcf-2q5p, GHSA-9m75-vc3g-4x39, GHSA-2qm8-x737-gmw5, GHSA-mm57-4v3p-rchx), fixed in 0.6.5
@@ -27,12 +27,12 @@ hpack==4.2.0
 
 # Other transitive/security pins recommended by pip-audit / pip-check steps
 filelock==4.7.0
-marshmallow==4.1.2
-certifi>=2026.10.19  # PYSEC-2026-4320: fixed in the 2026.10.19 CA bundle
-sentencepiece==0.2.1
+marshmallow==4.3.1
+certifi>=2026.11.20  # PYSEC-2026-4320: fixed in the 2026.10.19 CA bundle
+sentencepiece==0.2.3
 tokenizers==0.23.3  # transformers>=5.25.0 needs >=0.23.1,<0.24; same pin as the lock files
 PySocks==1.7.1
-webdriver-manager==4.0.2
+webdriver-manager==4.1.2
 
 # Security-driven transitive pins (Trivy alerts on installed image wheels).
 # Keep these as floors (>=) so the resolver can still pick newer patched
@@ -61,13 +61,13 @@ webdriver-manager==4.0.2
 #                import); do NOT simply raise it, that breaks SBOM generation.
 #   jaraco.context — Trivy #1549: path traversal in <6.0.1
 #   python-dotenv — Trivy #1556: symlink-follow CVE in <1.1.1 / older system wheel
-urllib3>=2.8.0
+urllib3>=2.8.1
 Twisted>=26.10.0
 pip>=25.0
-wheel>=0.46.2
+wheel>=0.48.0
 setuptools>=78.1.1,<81
 jaraco.context>=6.0.1
-python-dotenv>=1.2.2
+python-dotenv>=1.2.4
 
 # Explicitly pin python-jose removal (do not install)
 # python-jose==3.4.0    # <- intentionally omitted as you migrated to PyJWT
