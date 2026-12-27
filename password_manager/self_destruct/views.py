@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from django.db import transaction
-from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -54,8 +53,8 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
             vault_item_id=policy.vault_item_id, status=PolicyStatus.EXPIRED).exclude(pk=policy.pk)
         if policy.status != PolicyStatus.ACTIVE:  # An active one overrides them all.
             overridden = overridden.filter(updated_at__lt=policy.updated_at)
-        overridden.update(
-            status=PolicyStatus.REVOKED, last_denied_reason='revoked', updated_at=timezone.now())
+        # Not updated_at: that would put them before a newer one that decides.
+        overridden.update(status=PolicyStatus.REVOKED, last_denied_reason='revoked')
 
     @transaction.atomic
     def perform_create(self, serializer):

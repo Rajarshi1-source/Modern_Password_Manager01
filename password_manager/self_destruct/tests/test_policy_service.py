@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 from django.db import connection, connections, transaction
 from django.db.models import F
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -180,6 +181,30 @@ class PurgeTest(TestCase):
         with connection.execute_wrapper(expire_after_the_read):
             self.assertFalse(self._purged())
         self.assertEqual(expired, [True])
+
+    def test_an_items_policies_are_read_once_and_not_after_it_is_gone(self):
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                purge_expired_ciphertext()
+            return len(captured)
+
+        self._policy(PolicyStatus.EXPIRED, age=timedelta(minutes=5))
+        self._policy(PolicyStatus.EXPIRED)
+        one = queries()
+        for _ in range(3):
+            self._policy(PolicyStatus.EXPIRED)
+        self.assertEqual(queries(), one)
+        self.item.delete()
+        self.assertEqual(queries(), 1)
+
+    def test_an_extended_deadline_gets_its_own_grace_period(self):
+        # Marked expired by an old worker while its owner extended it.
+        self._policy(PolicyStatus.EXPIRED)
+        for minutes, purged in ((30, False), (90, True)):
+            SelfDestructPolicy.objects.update(
+                kinds=[PolicyKind.TTL], last_denied_reason='ttl_expired',
+                expires_at=timezone.now() - timedelta(minutes=minutes))
+            self.assertEqual(self._purged(), purged)
 
     @override_settings(SELF_DESTRUCT_PASSWORDS_ENABLED=False)
     def test_nothing_is_deleted_while_the_feature_is_off(self):
@@ -437,6 +462,26 @@ class PolicyOwnershipTest(TestCase):
             with self.subTest(change), transaction.atomic():
                 self.assertEqual(method(path).status_code, expected)
                 self.assertEqual(purge_expired_ciphertext(), 1)
+                transaction.set_rollback(True)
+
+    def test_changing_a_policy_between_two_others_leaves_the_newest_deciding(self):
+        spare = EncryptedVaultItem.objects.create(
+            user=self.owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        policies = [SelfDestructPolicy.objects.create(
+            user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.BURN_AFTER_READ],
+            status=PolicyStatus.EXPIRED) for _ in range(3)]
+        for policy, age in zip(policies, (4, 3, 2)):
+            SelfDestructPolicy.objects.filter(pk=policy.pk).update(
+                updated_at=timezone.now() - timedelta(hours=age))
+        url = f'/api/self-destruct/policies/{policies[1].id}/'
+        for name, change in (
+                ('delete', lambda: self.client.delete(url)),
+                ('revoke', lambda: self.client.post(f'{url}revoke/')),
+                ('move', lambda: self.client.patch(url, {'vault_item_id': str(spare.id)}, format='json'))):
+            with self.subTest(name), transaction.atomic():
+                self.assertLess(change().status_code, 300)
+                self.assertEqual(purge_expired_ciphertext(), 1)
+                self.assertFalse(EncryptedVaultItem.objects.filter(pk=self.item.pk).exists())
                 transaction.set_rollback(True)
 
     def test_revoking_the_deciding_policy_keeps_the_item(self):
