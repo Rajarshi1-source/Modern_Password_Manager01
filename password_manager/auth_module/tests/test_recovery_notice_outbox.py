@@ -211,6 +211,61 @@ class DeliveryTests(TestCase):
         self.assertFalse(PendingRecoveryNotice.objects.exists())
         self.assertFalse(RecoveryNotice.objects.get().email_sent)
 
+    def test_a_send_that_outlived_its_lease_does_not_count_for_the_newer_link(self):
+        self._pending()
+
+        def slow_send(*args, **kwargs):
+            # The lease ends, and another worker replaces the link but cannot send it.
+            _make_due()
+            with patch('auth_module.recovery_notice.send_mail', return_value=0) as second:
+                drain_pending_recovery_notices()
+            second.assert_called_once()
+            return 1
+
+        with patch('auth_module.recovery_notice.send_mail', side_effect=slow_send) as first:
+            drain_pending_recovery_notices()
+        dead = re.search(r'notice=([A-Za-z0-9_\-]+)', first.call_args.args[1]).group(1)
+        self.assertFalse(RecoveryNotice.objects.get().email_sent)
+        _make_due()
+        drain_pending_recovery_notices()
+        self.assertTrue(RecoveryNotice.objects.get().email_sent)
+        self.assertFalse(PendingRecoveryNotice.objects.exists())
+        self.assertFalse(cancel_from_notice(dead))
+        self.assertTrue(cancel_from_notice(_link_token(mail.outbox[0])))
+
+    def test_an_email_that_raises_is_retried_and_given_up_on_like_one_not_sent(self):
+        from celery.exceptions import SoftTimeLimitExceeded
+        pending = self._pending()
+        with patch('auth_module.recovery_notice.send_mail', side_effect=ValueError('bad address')):
+            drain_pending_recovery_notices()
+            pending.refresh_from_db()
+            self.assertGreater(pending.next_attempt_at, timezone.now())
+            self.assertLess(pending.next_attempt_at, timezone.now() + timedelta(minutes=2))
+        RecoveryNotice.objects.update(cancel_until=timezone.now() - timedelta(minutes=1))
+        _make_due()
+        # The time limit still stops the sweep.
+        with patch('auth_module.recovery_notice.send_mail', side_effect=SoftTimeLimitExceeded), \
+                self.assertRaises(SoftTimeLimitExceeded):
+            drain_pending_recovery_notices()
+        self.assertFalse(PendingRecoveryNotice.objects.exists())
+
+    def test_a_link_with_under_an_hour_left_is_still_sent(self):
+        for left, within in ((timedelta(minutes=30, seconds=30), 'within 30 minutes:'),
+                             (timedelta(minutes=90, seconds=30), 'within 90 minutes:'),
+                             (timedelta(hours=5), 'within 5 hours:')):
+            with self.subTest(within):
+                mail.outbox.clear()
+                RecoveryNotice.objects.all().delete()
+                self._pending()
+                with patch('auth_module.recovery_notice.send_mail', return_value=0):
+                    drain_pending_recovery_notices()
+                RecoveryNotice.objects.update(cancel_until=timezone.now() + left)
+                _make_due()
+                drain_pending_recovery_notices()
+                self.assertIn(within, mail.outbox[0].body)
+                self.assertTrue(cancel_from_notice(_link_token(mail.outbox[0])))
+                User.objects.filter(pk=self.user.pk).update(is_active=True)
+
     def test_an_account_without_an_email_gets_the_notice_in_the_app(self):
         User.objects.filter(pk=self.user.pk).update(email='')
         self._pending()

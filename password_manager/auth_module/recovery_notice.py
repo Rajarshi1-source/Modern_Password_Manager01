@@ -47,8 +47,9 @@ logger = logging.getLogger(__name__)
 
 CANCEL_WINDOW = timedelta(hours=72)
 
-# A notice can be recorded after the recovery it reports. For one that does not say
-# when that was, factors enrolled this long before it count as enrolled after it.
+# A notice can be recorded after the recovery it reports, so factors enrolled this
+# long before it count as enrolled after it. That holds for one that says when the
+# recovery was, too: servers' clocks differ, and the owner can enroll a factor again.
 NOTICE_LAG = timedelta(hours=1)
 
 # How long one worker has to deliver a pending notice before another may take
@@ -150,8 +151,11 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
 def _email_notice(notice, superseded):
     """Email ``notice`` with ``notice.cancel_link``. True if it was sent."""
     user, event, ip_address = notice.user, notice.event, notice.ip_address
+    left = (notice.cancel_until - timezone.now()).total_seconds()
+    minutes = int(left // 60)
     # The minute allows for the time since the link was made.
-    hours = int((notice.cancel_until - timezone.now() + timedelta(minutes=1)).total_seconds() // 3600)
+    hours = int((left + 60) // 3600)
+    within = f'{hours} hours' if hours > 1 else f"{minutes} minute{'' if minutes == 1 else 's'}"
     when = notice.occurred_at or notice.created_at
     body = (
         f"{_DESCRIPTIONS[event]} on your account at {when:%Y-%m-%d %H:%M} UTC"
@@ -162,12 +166,12 @@ def _email_notice(notice, superseded):
             f"{_DESCRIPTIONS[event]} on your account before support restored it.\n\n"
             "If this was NOT you, contact support."
         )
-    elif hours < 1:
+    elif minutes < 1:
         body += "If this was NOT you, contact support."
     else:
         body += (
             "If this was you, you need do nothing.\n\n"
-            f"If this was NOT you, open this link within {hours} hours: {notice.cancel_link}\n"
+            f"If this was NOT you, open this link within {within}: {notice.cancel_link}\n"
             f"Following it, {_cancel_effect(event)}."
         )
     if event == 'account_unlocked':
@@ -178,8 +182,10 @@ def _email_notice(notice, superseded):
         sent = send_mail(f'Security notice: {_DESCRIPTIONS[event]}', body, None,
                          [user.email], fail_silently=True)
     if sent:
-        notice.email_sent = True
-        notice.save(update_fields=['email_sent'])
+        # Only while the link sent is still the notice's: a send that outlived its
+        # lease may finish after another worker replaced it (_claim).
+        notice.email_sent = bool(type(notice).objects.filter(
+            pk=notice.pk, cancel_token_hash=notice.cancel_token_hash).update(email_sent=True))
     else:
         logger.warning('Recovery notice %s not delivered by email', notice.id)
     return bool(sent)
@@ -260,13 +266,22 @@ def deliver_pending_notice(pending_id):
         raise
     # Only while this worker's lease is the current one.
     mine = PendingRecoveryNotice.objects.filter(pk=pending.pk, attempts=pending.attempts)
-    if _email_notice(notice, superseded) or not notice.user.email:
+    sent, error = False, None
+    try:
+        sent = _email_notice(notice, superseded)
+    except Exception as exc:
+        # An address the mail library refuses, or a task's time limit. Raised below:
+        # such a row waits, and is given up on, like one whose email was not sent.
+        error = exc
+    if sent or not notice.user.email:
         mine.delete()
     elif notice.cancel_until <= timezone.now():
         logger.error('Recovery notice %s: giving up on its email', notice.id)
         mine.delete()
     else:
         mine.update(next_attempt_at=timezone.now() + _retry_delay(pending.attempts))
+    if error is not None:
+        raise error
     return notice
 
 

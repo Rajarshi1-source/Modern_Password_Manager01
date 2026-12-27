@@ -1000,6 +1000,10 @@ jobs:
       # auth_module/0028 is a problem (a vault whose key was replaced cannot be opened
       # until it is rolled forward; nothing is lost), and a check on every rollback would also
       # stop the safe ones, or fail when the backend it asks is the one that is down.
+      # The same goes for a target without auth_module/0029: it does not send recovery
+      # notices still waiting in the outbox. Their rows stay, and go out once it is rolled
+      # forward; do that before support unlocks an account whose notice came late, since
+      # the older unlock does not know when the recovery itself was.
       - name: Rollback deployments
         run: |
           kubectl rollout undo deployment/backend -n password-manager
