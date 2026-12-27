@@ -360,6 +360,8 @@ services:
       - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:-redis123}@redis:6379/0
       - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:-redis123}@redis:6379/0
       - USE_REDIS_CACHE=${USE_REDIS_CACHE:-false}
+      # false stops the hourly deletion of expired self-destruct items (see celery_beat).
+      - SELF_DESTRUCT_PASSWORDS_ENABLED=${SELF_DESTRUCT_PASSWORDS_ENABLED:-true}
     depends_on:
       - postgres
       - redis

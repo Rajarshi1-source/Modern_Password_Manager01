@@ -3,7 +3,7 @@ PolicyService
 =============
 
 Small surface area — callers invoke ``evaluate_access(vault_item, request)``
-and ``record_access(vault_item)`` around every retrieve.
+before every retrieve.
 
 ``evaluate_access`` returns one of:
 
@@ -15,9 +15,8 @@ and ``record_access(vault_item)`` around every retrieve.
 * ``'revoked'``   — owner revoked the credential.
 
 Any non-``allow`` string is a denial and the HTTP layer converts it to
-``410 Gone``. ``record_access`` is only called on an ``allow`` decision
-and increments counters, flipping burn-after-reading entries to
-``expired`` immediately.
+``410 Gone``. An ``allow`` decision counts as a read: it increments the
+counters, flipping burn-after-reading entries to ``expired`` immediately.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 def _policy_for(vault_item, include_inactive: bool = False) -> Optional[SelfDestructPolicy]:
     """
-    Resolve the active policy (if any) for a given vault item.
+    Resolve the active policy (if any) for a given vault item, and lock it.
     ``vault_item`` may be a model instance with ``.id`` or a UUID string.
 
     If ``include_inactive`` is True, returns the most recent policy of any
@@ -50,16 +49,20 @@ def _policy_for(vault_item, include_inactive: bool = False) -> Optional[SelfDest
         if getattr(vault_item, 'user_id', None) is not None:
             qs = qs.filter(user_id=vault_item.user_id)
         if not include_inactive:
-            qs = qs.filter(status=PolicyStatus.ACTIVE)
+            qs = qs.filter(status=PolicyStatus.ACTIVE).select_for_update()
         return qs.order_by('-updated_at').first()
     except (ValueError, TypeError):
         return None
 
 
+@transaction.atomic
 def evaluate_access(vault_item, request=None) -> str:
     """
-    Returns a short reason string. ``'allow'`` means the read may proceed.
-    Any other value is a denial reason.
+    Returns a short reason string. ``'allow'`` means the read may proceed, and
+    counts it. Any other value is a denial reason.
+
+    The policy stays locked from the decision to the count, so a second read
+    cannot pass a single-use policy meanwhile, nor another policy be used up.
     """
     policy = _policy_for(vault_item)
     if policy is None:
@@ -106,27 +109,23 @@ def evaluate_access(vault_item, request=None) -> str:
             _log_event(policy, 'deny', 'out_of_geofence', request, lat=lat, lng=lng)
             return 'out_of_geofence'
 
+    _record_access(policy)
     return 'allow'
 
 
-@transaction.atomic
-def record_access(vault_item, request=None) -> None:
-    """Increment counters after a successful retrieve."""
-    policy = _policy_for(vault_item)
-    if policy is None:
-        return
-
+def _record_access(policy) -> None:
+    """Increment counters for an allowed read."""
     policy.access_count = (policy.access_count or 0) + 1
     policy.last_accessed_at = timezone.now()
     policy.save(update_fields=['access_count', 'last_accessed_at', 'updated_at'])
 
     # Burn-after-read: flip to expired the moment we record the first
-    # successful access so a concurrent second reader can't race past
-    # the check above.
+    # successful access.
     if PolicyKind.BURN_AFTER_READ in set(policy.kinds or []):
         policy.mark_expired('burned')
 
-    _log_event(policy, 'allow', 'ok', request)
+    # Without the request: the address of an allowed read is not kept.
+    _log_event(policy, 'allow', 'ok', None)
 
 
 def _log_event(policy, decision, reason, request, lat=None, lng=None):
@@ -138,13 +137,15 @@ def _log_event(policy, decision, reason, request, lat=None, lng=None):
         pass
 
     try:
-        SelfDestructEvent.objects.create(
-            policy=policy,
-            decision=decision,
-            reason=reason,
-            ip=ip,
-            lat=lat,
-            lng=lng,
-        )
+        # A savepoint: a failure here must not undo the count or the expiry.
+        with transaction.atomic():
+            SelfDestructEvent.objects.create(
+                policy=policy,
+                decision=decision,
+                reason=reason,
+                ip=ip,
+                lat=lat,
+                lng=lng,
+            )
     except Exception as exc:  # pragma: no cover - forensic log is best effort
         logger.warning('Failed to log self-destruct event: %s', exc)

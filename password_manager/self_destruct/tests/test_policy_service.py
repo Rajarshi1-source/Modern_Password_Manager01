@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection, connections, transaction
+from django.db.models import F
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -65,7 +66,6 @@ class TTLPolicyTest(TestCase):
     def test_burn_after_read_single_use(self):
         self._policy(kinds=[PolicyKind.BURN_AFTER_READ])
         self.assertEqual(policy_service.evaluate_access(self.vault, _FakeRequest()), 'allow')
-        policy_service.record_access(self.vault, _FakeRequest())
         # Second read must be denied.
         self.assertEqual(policy_service.evaluate_access(self.vault, _FakeRequest()), 'burned')
 
@@ -74,7 +74,6 @@ class TTLPolicyTest(TestCase):
         req = _FakeRequest()
         for _ in range(2):
             self.assertEqual(policy_service.evaluate_access(self.vault, req), 'allow')
-            policy_service.record_access(self.vault, req)
         self.assertEqual(policy_service.evaluate_access(self.vault, req), 'use_limit_exceeded')
 
     def test_expire_stale_policies_task_flips_rows(self):
@@ -130,8 +129,8 @@ class PurgeTest(TestCase):
         # An active policy decides access whatever its age.
         self._policy(PolicyStatus.ACTIVE, age=timedelta(hours=3))
         self._policy(PolicyStatus.EXPIRED)
-        self.assertEqual(policy_service.evaluate_access(self.item, _FakeRequest()), 'allow')
         self.assertFalse(self._purged())
+        self.assertEqual(policy_service.evaluate_access(self.item, _FakeRequest()), 'allow')
 
     def test_a_replacement_that_just_expired_gets_its_own_grace_period(self):
         self._policy(PolicyStatus.EXPIRED)
@@ -147,11 +146,38 @@ class PurgeTest(TestCase):
         self._policy(PolicyStatus.ACTIVE)
         stale = SelfDestructPolicy.objects.get()
         SelfDestructPolicy.objects.update(status=PolicyStatus.REVOKED)
-        stale.mark_expired('ttl_expired')
+        self.assertFalse(stale.mark_expired('ttl_expired'))
         self.assertEqual(SelfDestructPolicy.objects.get().status, PolicyStatus.REVOKED)
 
 
 class PurgeLockTest(TransactionTestCase):
+    def test_only_one_of_two_simultaneous_reads_passes_a_single_use_policy(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        item = EncryptedVaultItem.objects.create(
+            user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        SelfDestructPolicy.objects.create(
+            user=owner, vault_item_id=item.id, kinds=[PolicyKind.BURN_AFTER_READ])
+        answers = []
+
+        def read():
+            try:
+                client = APIClient()
+                client.force_authenticate(owner)
+                answers.append(client.get(f'/api/vault/{item.id}/').status_code)
+            finally:
+                connections.close_all()
+
+        worker = threading.Thread(target=read)
+        with transaction.atomic():
+            self.assertEqual(policy_service.evaluate_access(item, _FakeRequest()), 'allow')
+            worker.start()
+            worker.join(timeout=1)
+            self.assertTrue(worker.is_alive(), 'the second read did not wait for the first')
+        worker.join(timeout=10)
+        self.assertEqual(answers, [410])
+
     def test_a_policy_moved_during_its_revocation_is_revoked_under_its_new_items_lock(self):
         if connection.vendor == 'sqlite':
             self.skipTest('needs row locks; runs against Postgres in CI')
@@ -300,12 +326,34 @@ class PolicyOwnershipTest(TestCase):
             extended = self.client.patch(f'/api/self-destruct/policies/{policy.id}/', {
                 'expires_at': (timezone.now() + timedelta(days=1)).isoformat()}, format='json')
             self.assertEqual(extended.status_code, 200)
-            mark_expired(stale, reason)
+            return mark_expired(stale, reason)
 
         with patch.object(SelfDestructPolicy, 'mark_expired', extend_first):
-            expire_stale_policies()
+            self.assertEqual(expire_stale_policies(), 0)
         policy.refresh_from_db()
         self.assertEqual(policy.status, PolicyStatus.ACTIVE)
+
+    def test_an_older_expired_policy_does_not_delete_the_item_once_a_newer_one_goes(self):
+        spare = EncryptedVaultItem.objects.create(
+            user=self.owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        for change in ('delete', 'revoke then delete', 'move', 'revoke then edit the old one'):
+            with self.subTest(change), transaction.atomic():
+                old = SelfDestructPolicy.objects.create(
+                    user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.BURN_AFTER_READ],
+                    status=PolicyStatus.EXPIRED)
+                new = f"/api/self-destruct/policies/{self._create(self.item.id).json()['id']}/"
+                if 'revoke' in change:
+                    self.client.post(f'{new}revoke/')
+                if 'edit' in change:
+                    self.client.patch(f'/api/self-destruct/policies/{old.id}/', {'max_uses': 3}, format='json')
+                elif 'move' in change:
+                    self.client.patch(new, {'vault_item_id': str(spare.id)}, format='json')
+                else:
+                    self.client.delete(new)
+                SelfDestructPolicy.objects.update(updated_at=F('updated_at') - timedelta(hours=2))
+                self.assertEqual(purge_expired_ciphertext(), 0)
+                self.assertEqual(self.client.get(f'/api/vault/{self.item.id}/').status_code, 410)
+                transaction.set_rollback(True)
 
     def test_a_honeypot_is_not_given_away(self):
         from honeypot_credentials.services import HoneypotService
