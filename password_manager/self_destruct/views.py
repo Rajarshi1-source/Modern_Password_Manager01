@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -44,6 +45,12 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
                 id=item_id, user=self.request.user).exists():
             raise ValidationError({'detail': 'Vault item not found.'})
 
+    def _retire_expired(self, item_id):
+        """Once a newer policy is revoked or gone, an older expired one would decide
+        again and have the item deleted. Revoked, it only keeps the item locked."""
+        self.get_queryset().filter(vault_item_id=item_id, status=PolicyStatus.EXPIRED).update(
+            status=PolicyStatus.REVOKED, last_denied_reason='revoked', updated_at=timezone.now())
+
     @transaction.atomic
     def perform_create(self, serializer):
         self._lock_policy_item(serializer.validated_data['vault_item_id'])
@@ -53,15 +60,19 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         # Read again: saving writes every field, so also a status changed meanwhile.
         policy = serializer.instance = self._lock_policy()
-        self._lock_policy_item(
-            serializer.validated_data.get('vault_item_id', policy.vault_item_id), policy.vault_item_id)
+        previous = policy.vault_item_id
+        item_id = serializer.validated_data.get('vault_item_id', previous)
+        self._lock_policy_item(item_id, previous)
         serializer.save()
+        if item_id != previous:
+            self._retire_expired(previous)
 
     @transaction.atomic
     def perform_destroy(self, instance):
         policy = self._lock_policy()
         self._lock_items(policy.vault_item_id)
         policy.delete()
+        self._retire_expired(policy.vault_item_id)
 
     @action(detail=True, methods=['post'])
     @transaction.atomic
@@ -71,6 +82,7 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
         policy.status = PolicyStatus.REVOKED
         policy.last_denied_reason = 'revoked'
         policy.save(update_fields=['status', 'last_denied_reason', 'updated_at'])
+        self._retire_expired(policy.vault_item_id)
         return Response(self.get_serializer(policy).data)
 
 

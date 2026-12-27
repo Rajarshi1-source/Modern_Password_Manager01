@@ -72,10 +72,9 @@ def _check_self_destruct(request, vault_item):
     if not getattr(settings, 'SELF_DESTRUCT_PASSWORDS_ENABLED', True):
         return None
     try:
-        from self_destruct.services.policy_service import evaluate_access, record_access
+        from self_destruct.services.policy_service import evaluate_access
         decision = evaluate_access(vault_item, request)
         if decision == 'allow':
-            record_access(vault_item)
             return None
         return ('This credential is no longer available.', decision)
     except Exception as exc:

@@ -36,8 +36,7 @@ def expire_stale_policies() -> int:
                 and policy.access_count >= policy.max_uses:
             reason = 'use_limit_exceeded'
 
-        if reason:
-            policy.mark_expired(reason)
+        if reason and policy.mark_expired(reason):
             flipped += 1
 
     if flipped:

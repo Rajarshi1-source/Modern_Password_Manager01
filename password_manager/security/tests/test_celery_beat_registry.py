@@ -168,6 +168,18 @@ class CeleryBeatScheduleRegistryTests(SimpleTestCase):
                 # Its state file; the root filesystem is read-only.
                 self.assertIn('/tmp/celerybeat-schedule', '\n'.join(commands))  # nosec B108
 
+    def test_the_purge_can_be_switched_off_in_compose(self):
+        import yaml
+
+        repo = settings.BASE_DIR.parent
+        if not (repo / 'docker-compose.yml').exists():
+            self.skipTest('no deploy files: a container has only password_manager/')
+        for name in ('docker-compose.yml', 'docker/docker-compose.yml'):
+            with self.subTest(name):
+                worker = yaml.safe_load((repo / name).read_text(encoding='utf-8'))['services']['celery_worker']
+                self.assertIn('SELF_DESTRUCT_PASSWORDS_ENABLED=${SELF_DESTRUCT_PASSWORDS_ENABLED:-true}',
+                              worker['environment'])
+
     def test_genetic_and_dna_entries_resolve(self):
         """The three entries this module was written for, named explicitly.
 
