@@ -512,6 +512,18 @@ class PolicyOwnershipTest(TestCase):
                     self.assertEqual(purge_expired_ciphertext(), deleted)
                     transaction.set_rollback(True)
 
+    def test_a_burned_policy_cannot_be_extended_only_revoked(self):
+        url = f"/api/self-destruct/policies/{self._create(self.item.id).json()['id']}/"
+        self.assertEqual(self.client.get(f'/api/vault/{self.item.id}/').status_code, 200)
+        extended = self.client.patch(url, {
+            'kinds': ['burn', 'ttl'], 'expires_at': (timezone.now() + timedelta(days=1)).isoformat(),
+        }, format='json')
+        self.assertEqual(extended.status_code, 400)
+        self.assertEqual(SelfDestructPolicy.objects.get().kinds, ['burn'])
+        self.assertEqual(self.client.post(f'{url}revoke/').status_code, 200)
+        SelfDestructPolicy.objects.update(updated_at=timezone.now() - timedelta(hours=2))
+        self.assertEqual(purge_expired_ciphertext(), 0)
+
     def test_a_honeypot_is_not_given_away(self):
         from honeypot_credentials.services import HoneypotService
         honeypot = HoneypotService().create(self.owner, 'Backup admin')

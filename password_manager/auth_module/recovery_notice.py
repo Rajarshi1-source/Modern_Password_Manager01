@@ -19,7 +19,8 @@ notify on authenticator changes). Following the link
   server cannot give the vault back: the owner opens it again with a recovery
   factor of their own.
 
-Only SHA-256 of the link's token is stored.
+Only SHA-256 of the link's token is stored. The token is an HMAC of the notice's id
+under ``SECRET_KEY``, so an email sent again carries the same link.
 
 ``notify`` writes a ``PendingRecoveryNotice`` in the transaction of the change
 it reports; a task delivers it after the commit, and a periodic one
@@ -35,6 +36,7 @@ import hashlib
 import ipaddress
 import logging
 import secrets
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -42,6 +44,7 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.db import connections, transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +94,10 @@ def _token_hash(token):
     return hashlib.sha256(token.encode('ascii')).hexdigest()
 
 
+def _cancel_token(notice_id):
+    return salted_hmac('auth_module.recovery_notice', str(notice_id), algorithm='sha256').hexdigest()
+
+
 def _cancel_effect(event):
     if event == 'vault_key_replaced':
         return ('it ends every session and locks the account until you restore '
@@ -126,7 +133,8 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
     the unlock ended every older link, and this one is older too."""
     from .models import RecoveryNotice
 
-    token = secrets.token_urlsafe(32)
+    notice_id = uuid.uuid4()
+    token = _cancel_token(notice_id)
     # Under the account lock support's unlock takes before it ends the older
     # links: an unlock either committed first (and is seen here) or comes after
     # and ends this link too. Released before the email is sent.
@@ -137,7 +145,7 @@ def create_notice(user, event, ip_address=None, user_agent='', send_email=True,
         now = timezone.now()
         superseded = _superseded(user, occurred_at)
         notice = RecoveryNotice.objects.create(
-            user=user, event=event, created_at=now, occurred_at=occurred_at,
+            id=notice_id, user=user, event=event, created_at=now, occurred_at=occurred_at,
             cancel_until=now if superseded else now + CANCEL_WINDOW,
             cancel_token_hash=_token_hash(token), ip_address=ip_address or None,
             user_agent=(user_agent or '')[:512], recovery_factor_id=recovery_factor_id,
@@ -182,8 +190,7 @@ def _email_notice(notice, superseded):
         sent = send_mail(f'Security notice: {_DESCRIPTIONS[event]}', body, None,
                          [user.email], fail_silently=True)
     if sent:
-        # Only while the link sent is still the notice's: a send that outlived its
-        # lease may finish after another worker replaced it (_claim).
+        # Only while the link sent is still the notice's (see _claim).
         notice.email_sent = bool(type(notice).objects.filter(
             pk=notice.pk, cancel_token_hash=notice.cancel_token_hash).update(email_sent=True))
     else:
@@ -235,9 +242,9 @@ def deliver_pending_notice(pending_id):
     The notice is written in the commit that takes the row, so a row gives one
     notice however often this runs. The email goes out after that commit and is
     sent at least once: if the worker dies around it, or the mail server is down,
-    a later attempt sends the same notice with a new link, for as long as the link
-    would be open. The old link's token was never stored, so it cannot be sent
-    again; it stops working. Writing the notice is retried until it works."""
+    a later attempt sends the same notice with the same link, for as long as it is
+    open: the owner may have the first email after all, and its link must work even
+    if no later one arrives. Writing the notice is retried until it works."""
     from .models import PendingRecoveryNotice
 
     try:
@@ -305,8 +312,9 @@ def _claim(pending):
         if notice.email_sent or notice.cancelled_at:
             pending.delete()
             return None
-        # Its window stays the one it was written with (see _lock_period).
-        token = secrets.token_urlsafe(32)
+        # Its window stays the one it was written with (see _lock_period). So does its
+        # token, unless SECRET_KEY was changed since: then this one takes over.
+        token = _cancel_token(notice.pk)
         notice.cancel_token_hash = _token_hash(token)
         notice.save(update_fields=['cancel_token_hash'])
         notice.cancel_link = _cancel_link(token)

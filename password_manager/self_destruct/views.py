@@ -65,6 +65,11 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         # Read again: saving writes every field, so also a status changed meanwhile.
         policy = serializer.instance = self._lock_policy()
+        if policy.status == PolicyStatus.EXPIRED and policy.last_denied_reason == 'burned':
+            # No new limit undoes the read, so the purge would delete the item regardless.
+            raise ValidationError({'detail': (
+                'This single-use policy has been used and cannot be changed. '
+                'Revoke or delete it to keep the item.')})
         previous = policy.vault_item_id
         item_id = serializer.validated_data.get('vault_item_id', previous)
         self._lock_policy_item(item_id, previous)
