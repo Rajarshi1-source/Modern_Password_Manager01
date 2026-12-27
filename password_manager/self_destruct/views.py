@@ -7,7 +7,6 @@ from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -32,7 +31,10 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
     # locked before its item, so that it cannot move to another one in between.
 
     def _lock_policy(self):
-        return get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs['pk'])
+        # With the caller's others, always in this order: a change may retire those of
+        # the same item, and two changes would otherwise wait for each other.
+        list(self.get_queryset().order_by('pk').select_for_update())
+        return self.get_object()
 
     def _lock_items(self, *item_ids):
         """Lock those that are the caller's own items; returns their ids."""
@@ -45,10 +47,14 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
                 id=item_id, user=self.request.user).exists():
             raise ValidationError({'detail': 'Vault item not found.'})
 
-    def _retire_expired(self, item_id):
-        """Once a newer policy is revoked or gone, an older expired one would decide
-        again and have the item deleted. Revoked, it only keeps the item locked."""
-        self.get_queryset().filter(vault_item_id=item_id, status=PolicyStatus.EXPIRED).update(
+    def _retire_expired(self, policy):
+        """With ``policy`` revoked or gone, an expired one it overrode would decide again
+        and have the item deleted. Revoked, that one only keeps the item locked."""
+        overridden = self.get_queryset().filter(
+            vault_item_id=policy.vault_item_id, status=PolicyStatus.EXPIRED).exclude(pk=policy.pk)
+        if policy.status != PolicyStatus.ACTIVE:  # An active one overrides them all.
+            overridden = overridden.filter(updated_at__lt=policy.updated_at)
+        overridden.update(
             status=PolicyStatus.REVOKED, last_denied_reason='revoked', updated_at=timezone.now())
 
     @transaction.atomic
@@ -63,16 +69,16 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
         previous = policy.vault_item_id
         item_id = serializer.validated_data.get('vault_item_id', previous)
         self._lock_policy_item(item_id, previous)
-        serializer.save()
         if item_id != previous:
-            self._retire_expired(previous)
+            self._retire_expired(policy)
+        serializer.save()
 
     @transaction.atomic
     def perform_destroy(self, instance):
         policy = self._lock_policy()
         self._lock_items(policy.vault_item_id)
+        self._retire_expired(policy)
         policy.delete()
-        self._retire_expired(policy.vault_item_id)
 
     @action(detail=True, methods=['post'])
     @transaction.atomic
@@ -82,7 +88,7 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
         policy.status = PolicyStatus.REVOKED
         policy.last_denied_reason = 'revoked'
         policy.save(update_fields=['status', 'last_denied_reason', 'updated_at'])
-        self._retire_expired(policy.vault_item_id)
+        self._retire_expired(policy)
         return Response(self.get_serializer(policy).data)
 
 
