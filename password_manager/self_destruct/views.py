@@ -82,6 +82,7 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
         self._lock_policy_item(item_id, previous)
         if item_id != previous:
             self._retire_expired(policy)
+            policy.access_count = 0  # Reads of the old item do not use up the new one's.
         serializer.save()
         if extended_since(policy, timezone.now()):
             # Or the change would be accepted and the item still be refused.

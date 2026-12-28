@@ -8,10 +8,11 @@ import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.db import connection, connections, transaction
 from django.db.models import F
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -484,6 +485,37 @@ class PolicyOwnershipTest(TestCase):
                     'vault_item_id': str(spare.id)}, format='json')
                 self.assertEqual(moved.status_code, 400)
         self.assertEqual(self.client.get(f'/api/vault/{spare.id}/').status_code, 200)
+
+    def test_reads_of_the_old_item_do_not_use_up_the_one_a_policy_is_moved_to(self):
+        spare = EncryptedVaultItem.objects.create(
+            user=self.owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        policy = SelfDestructPolicy.objects.create(
+            user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.USE_LIMIT],
+            max_uses=5, access_count=3)
+        url = f'/api/self-destruct/policies/{policy.id}/'
+        # On the same item, the reads count toward a lower limit.
+        self.assertEqual(self.client.patch(url, {'max_uses': 4}, format='json').json()['access_count'], 3)
+        moved = self.client.patch(url, {'vault_item_id': str(spare.id), 'max_uses': 2}, format='json')
+        self.assertEqual(moved.status_code, 200)
+        self.assertEqual([self.client.get(f'/api/vault/{spare.id}/').status_code for _ in range(3)],
+                         [200, 200, 410])
+
+    def test_the_admin_revokes_a_policy_but_puts_none_on_an_item(self):
+        staff = User.objects.create_superuser(username='staff', email='staff@example.com', password='p' * 12)
+        policy = SelfDestructPolicy.objects.create(
+            user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.BURN_AFTER_READ])
+        request = RequestFactory().post('/')
+        request.user = staff
+        model_admin = admin.site.get_model_admin(SelfDestructPolicy)
+        self.assertFalse(model_admin.has_add_permission(request))
+        form = model_admin.get_form(request, policy, change=True)({
+            'user': self.other.pk, 'vault_item_id': str(self.others_item.id), 'kinds': '["burn"]',
+            'status': PolicyStatus.REVOKED}, instance=policy)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        policy.refresh_from_db()
+        self.assertEqual((policy.user, policy.vault_item_id, policy.status),
+                         (self.owner, self.item.id, PolicyStatus.REVOKED))
 
     def test_a_deadline_extended_during_the_sweep_is_not_expired(self):
         policy = SelfDestructPolicy.objects.create(
