@@ -26,7 +26,7 @@ from self_destruct.services import policy_service
 from self_destruct.services.geofence import GeofenceEvaluator, haversine_m
 from self_destruct.tasks import expire_stale_policies, purge_expired_ciphertext
 from self_destruct.views import SelfDestructPolicyViewSet
-from vault.models import UserSalt as VaultSalt
+from vault.models import DeletedItem, UserSalt as VaultSalt
 from vault.models.vault_models import EncryptedVaultItem
 
 User = get_user_model()
@@ -252,6 +252,58 @@ class PurgeTest(TestCase):
 
 
 class PurgeLockTest(TransactionTestCase):
+    def test_the_purge_waits_for_a_running_sync(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        VaultSalt.objects.create(user=owner, salt=b's' * 16, auth_hash=b'h' * 32)
+        item = EncryptedVaultItem.objects.create(
+            user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        SelfDestructPolicy.objects.create(
+            user=owner, vault_item_id=item.id, kinds=[PolicyKind.BURN_AFTER_READ], status=PolicyStatus.EXPIRED)
+        SelfDestructPolicy.objects.update(updated_at=timezone.now() - timedelta(hours=2))
+
+        def purge():
+            try:
+                purge_expired_ciphertext()
+            finally:
+                connections.close_all()
+
+        worker = threading.Thread(target=purge)
+        with transaction.atomic():
+            VaultSalt.objects.select_for_update().get(user=owner)  # as a sync does
+            worker.start()
+            self.assertTrue(_waits_for_a_lock(worker), 'the purge did not wait for the sync')
+            sync_time = timezone.now()
+        worker.join(timeout=10)
+        self.assertGreater(DeletedItem.objects.get(item_id=item.item_id).deleted_at, sync_time)
+
+    def test_an_edit_during_the_deletion_does_not_bring_the_item_back(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        item = EncryptedVaultItem.objects.create(
+            user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        answers = []
+
+        def edit():
+            try:
+                client = APIClient(raise_request_exception=False)
+                client.force_authenticate(owner)
+                answers.append(client.patch(
+                    f'/api/vault/{item.id}/', {'encrypted_data': 'edited'}, format='json').status_code)
+            finally:
+                connections.close_all()
+
+        worker = threading.Thread(target=edit)
+        with transaction.atomic():
+            EncryptedVaultItem.objects.filter(pk=item.pk).delete()
+            worker.start()
+            self.assertTrue(_waits_for_a_lock(worker), 'the edit did not wait for the deletion')
+        worker.join(timeout=10)
+        self.assertEqual(answers, [404])
+        self.assertFalse(EncryptedVaultItem.objects.exists())
+
     def test_changes_to_two_policies_of_one_item_do_not_deadlock(self):
         if connection.vendor == 'sqlite':
             self.skipTest('needs row locks; runs against Postgres in CI')
