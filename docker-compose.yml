@@ -363,8 +363,13 @@ services:
       # false stops the hourly deletion of expired self-destruct items (see celery_beat).
       - SELF_DESTRUCT_PASSWORDS_ENABLED=${SELF_DESTRUCT_PASSWORDS_ENABLED:-true}
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+      # Tasks use the new release's columns.
+      backend-init:
+        condition: service_completed_successfully
     networks:
       - password_manager_network
     restart: unless-stopped

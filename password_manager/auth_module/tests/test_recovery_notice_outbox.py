@@ -9,14 +9,14 @@ import re
 import threading
 from datetime import timedelta
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection, transaction
+from django.db import ProgrammingError, connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -33,6 +33,7 @@ from auth_module.tasks import (
     drain_pending_recovery_notices,
     notify_passkey_recovery_started,
     send_password_reset_email,
+    send_recovery_notice,
 )
 
 VERIFIER = base64.b64encode(b'v' * 32).decode()
@@ -423,6 +424,17 @@ class RolloutTests(TestCase):
         self.assertEqual(dropped.call_args.args[0], (str(PendingRecoveryNotice.objects.get().pk),))
         self.assertEqual(drain_pending_recovery_notices(), 1)
         RecoveryNotice.objects.get()
+
+    def test_a_job_from_before_the_outbox_survives_a_worker_ahead_of_the_migration(self):
+        # Its notice has no row to be sent from again.
+        happened = timezone.now() - timedelta(hours=2)
+        with patch('auth_module.recovery_notice.create_notice', wraps=recovery_notice.create_notice,
+                   side_effect=[ProgrammingError('no column occurred_at'), DEFAULT]) as attempts:
+            send_recovery_notice.apply(args=[self.user.pk, 'reset_completed'],
+                                       headers={'occurred_at': happened.isoformat()})
+        self.assertEqual(attempts.call_count, 2)
+        self.assertEqual(RecoveryNotice.objects.get().occurred_at, happened)
+        self.assertEqual(len(mail.outbox), 1)
 
     def test_the_sweep_is_scheduled(self):
         from password_manager.celery import app

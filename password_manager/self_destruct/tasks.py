@@ -32,7 +32,10 @@ def extended_since(policy, now):
             and not _limit_reached(policy, now))
 
 
-@shared_task(name='self_destruct.tasks.expire_stale_policies')
+# Not named self_destruct.tasks.expire_stale_policies, as it was: a worker from before
+# mark_expired checked for changes knows that name, and would undo a revocation or an
+# extension made meanwhile. It drops this one.
+@shared_task(name='self_destruct.tasks.expire_reached_policies')
 def expire_stale_policies() -> int:
     """
     Sweep active policies and flip anything whose deadline has passed
@@ -74,6 +77,7 @@ def purge_expired_ciphertext() -> int:
     if not getattr(settings, 'SELF_DESTRUCT_PASSWORDS_ENABLED', True):
         return 0
     try:
+        from vault.models import DeletedItem
         from vault.models.vault_models import EncryptedVaultItem
     except Exception:
         return 0
@@ -106,6 +110,9 @@ def purge_expired_ciphertext() -> int:
                 # after the new limit is over too.
                 if extended_since(policies[0], cutoff):
                     continue
+                # As when its owner deletes it (vault crud_views), or a sync would leave
+                # it in their other clients.
+                DeletedItem.objects.create(user_id=user_id, item_id=item.item_id, deleted_at=timezone.now())
                 item.delete()
                 deleted += 1
         except Exception as exc:  # pragma: no cover

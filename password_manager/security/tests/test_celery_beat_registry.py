@@ -180,6 +180,23 @@ class CeleryBeatScheduleRegistryTests(SimpleTestCase):
                 self.assertIn('SELF_DESTRUCT_PASSWORDS_ENABLED=${SELF_DESTRUCT_PASSWORDS_ENABLED:-true}',
                               worker['environment'])
 
+    def test_the_compose_worker_waits_for_the_migrations(self):
+        import yaml
+
+        compose = settings.BASE_DIR.parent / 'docker-compose.yml'
+        if not compose.exists():
+            self.skipTest('no deploy files: a container has only password_manager/')
+        services = yaml.safe_load(compose.read_text(encoding='utf-8'))['services']
+        self.assertEqual(services['celery_worker']['depends_on']['backend-init'],
+                         services['backend']['depends_on']['backend-init'])
+
+    def test_a_worker_from_before_the_policy_checks_drops_the_self_destruct_tasks(self):
+        # It would undo an owner's change or delete without looking, under these names.
+        scheduled = {config['task'] for config in self._beat_schedule().values()}
+        for name in ('expire_stale_policies', 'purge_expired_ciphertext'):
+            self.assertNotIn(f'self_destruct.tasks.{name}', scheduled)
+            self.assertNotIn(f'self_destruct.tasks.{name}', _worker_registry())
+
     def test_genetic_and_dna_entries_resolve(self):
         """The three entries this module was written for, named explicitly.
 
