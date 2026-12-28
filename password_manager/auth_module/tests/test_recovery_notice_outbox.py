@@ -397,6 +397,26 @@ class DeliveryTests(TestCase):
         self.assertNotIn('/recovery/cancel', mail.outbox[0].body)
         self.assertLessEqual(RecoveryNotice.objects.get().cancel_until, timezone.now())
 
+    def test_the_email_of_an_event_support_has_undone_is_retried_as_long_as_any(self):
+        self._pending(occurred_at=timezone.now() - timedelta(hours=2))
+        RecoveryAuditLog.objects.create(user=self.user, event_type='account_unlocked', event_data={})
+        with patch('auth_module.recovery_notice.send_mail', return_value=0):
+            drain_pending_recovery_notices()
+        _make_due()
+        drain_pending_recovery_notices()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertNotIn('/recovery/cancel', mail.outbox[0].body)
+
+        mail.outbox.clear()
+        self._pending(occurred_at=timezone.now() - timedelta(hours=2))
+        with patch('auth_module.recovery_notice.send_mail', return_value=0):
+            drain_pending_recovery_notices()
+            self.assertTrue(PendingRecoveryNotice.objects.exists())
+            RecoveryNotice.objects.update(created_at=timezone.now() - timedelta(hours=73))
+            _make_due()
+            drain_pending_recovery_notices()
+        self.assertFalse(PendingRecoveryNotice.objects.exists())
+
     def test_an_address_the_database_refuses_does_not_undo_the_change(self):
         from types import SimpleNamespace
         for address in ('unix:', 'fe80::1%eth0', '', None):

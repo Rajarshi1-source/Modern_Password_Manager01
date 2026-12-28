@@ -510,6 +510,11 @@ class VaultItemViewSet(viewsets.ModelViewSet):
                 return item_serializer.save()
                 
         except EncryptedVaultItem.DoesNotExist:
+            # An old copy from a client that has not heard of the deletion yet. Creating
+            # it again would undo that, and a self-destruct policy would not follow it.
+            if DeletedItem.objects.filter(user=self.request.user, item_id=item_id).exists():
+                return None
+
             # Create new item
             item_data['user'] = self.request.user.id
             item_serializer = self.get_serializer(data=item_data)

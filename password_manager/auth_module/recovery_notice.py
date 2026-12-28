@@ -285,7 +285,8 @@ def deliver_pending_notice(pending_id):
         error = exc
     if sent or not notice.user.email:
         mine.delete()
-    elif notice.cancel_until <= timezone.now():
+    # Support's unlock ends the link, not the owner's need to hear of the event.
+    elif (notice.created_at + CANCEL_WINDOW if superseded else notice.cancel_until) <= timezone.now():
         logger.error('Recovery notice %s: giving up on its email', notice.id)
         mine.delete()
     else:
