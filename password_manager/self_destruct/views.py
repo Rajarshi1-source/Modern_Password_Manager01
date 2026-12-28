@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -14,6 +15,7 @@ from vault.models.vault_models import EncryptedVaultItem
 
 from .models import PolicyStatus, SelfDestructEvent, SelfDestructPolicy
 from .serializers import SelfDestructEventSerializer, SelfDestructPolicySerializer
+from .tasks import extended_since
 
 
 class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
@@ -76,6 +78,11 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
         if item_id != previous:
             self._retire_expired(policy)
         serializer.save()
+        if extended_since(policy, timezone.now()):
+            # Or the change would be accepted and the item still be refused.
+            policy.status = PolicyStatus.ACTIVE
+            policy.last_denied_reason = ''
+            policy.save(update_fields=['status', 'last_denied_reason', 'updated_at'])
 
     @transaction.atomic
     def perform_destroy(self, instance):
