@@ -26,7 +26,7 @@ from rest_framework.test import APIClient
 from auth_module import recovery_notice
 from auth_module.auth_hash import make_auth_hash_record
 from auth_module.models import PendingRecoveryNotice, RecoveryNotice, UserSalt
-from auth_module.quantum_recovery_models import RecoveryAuditLog
+from auth_module.quantum_recovery_models import PasskeyRecoverySetup, RecoveryAttempt, RecoveryAuditLog
 from auth_module.recovery_notice import cancel_from_notice, deliver_pending_notice, notify
 from auth_module.tasks import (
     deliver_recovery_notice,
@@ -34,6 +34,7 @@ from auth_module.tasks import (
     notify_passkey_recovery_started,
     send_password_reset_email,
     send_recovery_notice,
+    start_guardian_recovery,
 )
 
 VERIFIER = base64.b64encode(b'v' * 32).decode()
@@ -435,6 +436,26 @@ class RolloutTests(TestCase):
         self.assertEqual(attempts.call_count, 2)
         self.assertEqual(RecoveryNotice.objects.get().occurred_at, happened)
         self.assertEqual(len(mail.outbox), 1)
+
+    def test_the_other_recovery_emails_survive_it_too(self):
+        PasskeyRecoverySetup.objects.create(
+            user=self.user, total_shards=5, threshold_shards=3, is_active=True, secret_check=b'k' * 48)
+        key = base64.b64encode(b'p' * 1216).decode()
+        token_hash = base64.b64encode(b't' * 32).decode()
+        for task, args in (
+                (send_password_reset_email, (self.user.email, '203.0.113.9', 'Browser/1')),
+                (notify_passkey_recovery_started, (self.user.pk,)),
+                (start_guardian_recovery,
+                 (self.user.email, key, 'device', '203.0.113.9', 'Browser/1', token_hash))):
+            with self.subTest(task.name):
+                mail.outbox.clear()
+                RecoveryNotice.objects.all().delete()
+                with patch('auth_module.recovery_notice.create_notice', wraps=recovery_notice.create_notice,
+                           side_effect=[ProgrammingError('no column occurred_at'), DEFAULT]):
+                    task.apply(args=args)
+                self.assertEqual(len(mail.outbox), 1)
+                self.assertTrue(RecoveryNotice.objects.get().email_sent)
+        self.assertEqual(RecoveryAttempt.objects.count(), 1)
 
     def test_the_sweep_is_scheduled(self):
         from password_manager.celery import app
