@@ -494,7 +494,7 @@ class PolicyOwnershipTest(TestCase):
         self.client.post(f'/api/self-destruct/policies/{deciding.id}/revoke/')
         self.assertEqual(purge_expired_ciphertext(), 0)
 
-    def test_an_expired_policy_extended_since_does_not_delete_the_item(self):
+    def test_an_expired_policy_extended_since_opens_and_does_not_delete_the_item(self):
         now = timezone.now()
         for reason, limit, extended in (
                 ('ttl_expired', {'kinds': ['ttl'], 'expires_at': now - timedelta(hours=3)},
@@ -506,9 +506,16 @@ class PolicyOwnershipTest(TestCase):
                     policy = SelfDestructPolicy.objects.create(
                         user=self.owner, vault_item_id=self.item.id, status=PolicyStatus.EXPIRED,
                         last_denied_reason=reason, **limit)
-                    self.assertEqual(self.client.patch(
-                        f'/api/self-destruct/policies/{policy.id}/', change, format='json').status_code, 200)
-                    SelfDestructPolicy.objects.update(updated_at=now - timedelta(hours=2))
+                    response = self.client.patch(
+                        f'/api/self-destruct/policies/{policy.id}/', change, format='json')
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()['status'], 'expired' if deleted else 'active')
+                    self.assertEqual(
+                        self.client.get(f'/api/vault/{self.item.id}/').status_code, 410 if deleted else 200)
+                    # As if a worker from before mark_expired checked for the change expired it.
+                    SelfDestructPolicy.objects.update(
+                        status=PolicyStatus.EXPIRED, last_denied_reason=reason,
+                        updated_at=now - timedelta(hours=2))
                     self.assertEqual(purge_expired_ciphertext(), deleted)
                     transaction.set_rollback(True)
 

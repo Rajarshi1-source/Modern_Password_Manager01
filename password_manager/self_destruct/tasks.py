@@ -25,6 +25,13 @@ def _limit_reached(policy, now):
     return None
 
 
+def extended_since(policy, now):
+    """True if this policy expired by a limit that its owner has since moved."""
+    return (policy.status == PolicyStatus.EXPIRED
+            and policy.last_denied_reason in ('ttl_expired', 'use_limit_exceeded')
+            and not _limit_reached(policy, now))
+
+
 @shared_task(name='self_destruct.tasks.expire_stale_policies')
 def expire_stale_policies() -> int:
     """
@@ -94,11 +101,10 @@ def purge_expired_ciphertext() -> int:
                         or policies[0].updated_at > cutoff
                         or any(p.status == PolicyStatus.ACTIVE for p in policies)):
                     continue
-                # Its owner has extended it since, or while a worker from before
-                # mark_expired checked for that was expiring it: locked, but kept until
-                # the grace period after the new limit is over too.
-                if (policies[0].last_denied_reason in ('ttl_expired', 'use_limit_exceeded')
-                        and not _limit_reached(policies[0], cutoff)):
+                # Its owner extended it while a worker from before mark_expired checked
+                # for that was expiring it: locked, but kept until the grace period
+                # after the new limit is over too.
+                if extended_since(policies[0], cutoff):
                     continue
                 item.delete()
                 deleted += 1
