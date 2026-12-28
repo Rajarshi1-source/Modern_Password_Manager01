@@ -102,11 +102,7 @@ class VaultItemViewSet(viewsets.ModelViewSet):
     
     def create(self, request, *args, **kwargs):
         """Create a new encrypted vault item"""
-        # Add current user to data
-        data = request.data.copy()
-        data['user'] = request.user.id
-        
-        serializer = self.get_serializer(data=data)
+        serializer = self.get_serializer(data=request.data)
         
         if not serializer.is_valid():
             return error_response(
@@ -115,7 +111,7 @@ class VaultItemViewSet(viewsets.ModelViewSet):
                 details=serializer.errors
             )
             
-        self.perform_create(serializer)
+        serializer.save(user=request.user)
         
         headers = self.get_success_headers(serializer.data)
         return success_response(

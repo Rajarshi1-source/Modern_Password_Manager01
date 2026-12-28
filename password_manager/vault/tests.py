@@ -1291,10 +1291,8 @@ class VaultEncryptedDataPatchTests(TestCase):
     ciphertext via a partial PATCH of ONLY ``encrypted_data`` on
     /api/vault/{id}/ (served by ApiVaultItemViewSet).
 
-    A partial PATCH is required: ``EncryptedVaultItemSerializer`` exposes
-    ``user`` as a writable field, so a full PUT would demand ``user`` in the
-    body and 400. These tests pin that contract — the frontend
-    VaultContext.updateItem depends on it.
+    These tests pin that contract — the frontend VaultContext.updateItem
+    depends on it.
     """
 
     def setUp(self):
@@ -1322,6 +1320,19 @@ class VaultEncryptedDataPatchTests(TestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.item.refresh_from_db()
         self.assertEqual(self.item.encrypted_data, 'new-cipher-blob')
+
+    def test_a_client_cannot_choose_the_owner_of_an_item(self):
+        """Neither an edit nor a new item goes to the account in the body."""
+        other = User.objects.create_user(username='patchother', email='patchother@example.com')
+        resp = self.client.patch(
+            f'/api/vault/{self.item.id}/', {'user': other.id, 'favorite': False}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        resp = self.client.post('/api/vault/', {
+            'user': other.id, 'item_id': 'enc_item_2', 'item_type': 'password',
+            'encrypted_data': 'blob'}, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(
+            list(VaultItem.objects.values_list('user', flat=True)), [self.user.id] * 2)
 
     def test_patch_encrypted_data_leaves_favorite_untouched(self):
         """A ciphertext-only PATCH must not disturb the favorite flag."""
