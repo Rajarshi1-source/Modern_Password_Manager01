@@ -621,6 +621,21 @@ jobs:
           fi
           echo "KUBECONFIG=${RUNNER_TEMP}/kubeconfig" >> "$GITHUB_ENV"
 
+      - name: Run database migrations (one-shot Job, Staging)
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          BACKEND_IMAGE: ${{ needs.setup.outputs.backend_image }}
+        run: |
+          # As in production, before any image: the new code uses the new tables. If this
+          # fails, nothing is deployed. The manifest names production's namespace.
+          set -euo pipefail
+          kubectl delete job backend-migrate -n password-manager-staging --ignore-not-found
+          envsubst < k8s/migrate-job.yaml \
+            | sed 's/^  namespace: password-manager$/&-staging/' \
+            | kubectl apply -n password-manager-staging -f -
+          kubectl wait --for=condition=complete job/backend-migrate \
+            -n password-manager-staging --timeout=600s
+
       - name: Deploy to Kubernetes (Staging)
         run: |
           # Workers before the backend, as in production, if staging runs any.

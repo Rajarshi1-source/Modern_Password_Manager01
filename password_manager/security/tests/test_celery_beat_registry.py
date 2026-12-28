@@ -168,6 +168,25 @@ class CeleryBeatScheduleRegistryTests(SimpleTestCase):
                 # Its state file; the root filesystem is read-only.
                 self.assertIn('/tmp/celerybeat-schedule', '\n'.join(commands))  # nosec B108
 
+    def test_deploys_migrate_their_own_database_before_any_image(self):
+        import yaml
+
+        workflow = settings.BASE_DIR.parent / '.github' / 'workflows' / 'ci.yml'
+        if not workflow.exists():
+            self.skipTest('no deploy files: a container has only password_manager/')
+        jobs = yaml.safe_load(workflow.read_text(encoding='utf-8'))['jobs']
+        for job, namespace in (('deploy-staging', 'password-manager-staging'),
+                               ('deploy-production', 'password-manager')):
+            with self.subTest(job):
+                scripts = [step.get('run', '') for step in jobs[job]['steps']]
+                migrate = next(i for i, run in enumerate(scripts) if 'k8s/migrate-job.yaml' in run)
+                self.assertLess(migrate, next(i for i, run in enumerate(scripts) if 'set image' in run))
+                self.assertIn(f'kubectl apply -n {namespace} -f -', scripts[migrate])
+                self.assertIn('kubectl wait --for=condition=complete job/backend-migrate', scripts[migrate])
+                if job == 'deploy-staging':
+                    # kubectl refuses the manifest with production's namespace in it.
+                    self.assertIn("sed 's/^  namespace: password-manager$/&-staging/'", scripts[migrate])
+
     def test_the_purge_can_be_switched_off_in_compose(self):
         import yaml
 
