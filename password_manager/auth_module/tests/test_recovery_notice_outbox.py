@@ -267,6 +267,20 @@ class DeliveryTests(TestCase):
                 self.assertTrue(cancel_from_notice(works))
                 transaction.set_rollback(True)
 
+    def test_an_email_too_late_for_a_link_leaves_the_earlier_one_working(self):
+        self._pending()
+        with patch('auth_module.recovery_notice.send_mail', return_value=0) as send:
+            drain_pending_recovery_notices()
+            first = re.search(r'notice=([A-Za-z0-9_\-]+)', send.call_args.args[1]).group(1)
+            RecoveryNotice.objects.update(cancel_until=timezone.now() + timedelta(seconds=45))
+            _make_due()
+            send.return_value = 1
+            with override_settings(SECRET_KEY='another-key-for-this-test'):
+                drain_pending_recovery_notices()
+        self.assertNotIn('/recovery/cancel', send.call_args.args[1])
+        self.assertTrue(RecoveryNotice.objects.get().email_sent)
+        self.assertTrue(cancel_from_notice(first))
+
     def test_the_email_is_retried_until_the_link_would_have_closed(self):
         self._pending(attempts=50)  # failures before the notice existed do not count
         with patch('auth_module.recovery_notice.send_mail', return_value=0) as send:

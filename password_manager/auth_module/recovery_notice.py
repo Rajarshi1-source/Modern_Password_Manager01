@@ -192,8 +192,9 @@ def _email_notice(notice, superseded):
     if sent:
         # Now the link sent is the notice's, if it was not (see _claim). The first one
         # sent stays: a send that outlived its lease may finish after another worker's.
-        type(notice).objects.filter(pk=notice.pk, email_sent=False).update(
-            email_sent=True, cancel_token_hash=notice.cancel_token_hash)
+        # An email without the link, in the last minute, replaces none.
+        replaced = {'cancel_token_hash': notice.cancel_token_hash} if notice.cancel_link in body else {}
+        type(notice).objects.filter(pk=notice.pk, email_sent=False).update(email_sent=True, **replaced)
         notice.email_sent = True
     else:
         logger.warning('Recovery notice %s not delivered by email', notice.id)

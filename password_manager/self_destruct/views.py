@@ -15,7 +15,7 @@ from vault.models.vault_models import EncryptedVaultItem
 
 from .models import PolicyStatus, SelfDestructEvent, SelfDestructPolicy
 from .serializers import SelfDestructEventSerializer, SelfDestructPolicySerializer
-from .tasks import extended_since
+from .tasks import extended_since, limit_reached
 
 
 class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
@@ -74,6 +74,11 @@ class SelfDestructPolicyViewSet(viewsets.ModelViewSet):
                 'Revoke or delete it to keep the item.')})
         previous = policy.vault_item_id
         item_id = serializer.validated_data.get('vault_item_id', previous)
+        if item_id != previous and (
+                policy.status != PolicyStatus.ACTIVE or limit_reached(policy, timezone.now())):
+            # It ended on the old item, and would have the new one locked and deleted.
+            raise ValidationError({'detail': (
+                'This policy has ended and cannot be moved. Create a new one for the other item.')})
         self._lock_policy_item(item_id, previous)
         if item_id != previous:
             self._retire_expired(policy)

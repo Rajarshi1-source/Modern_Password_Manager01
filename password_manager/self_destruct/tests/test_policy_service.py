@@ -188,7 +188,7 @@ class PurgeTest(TestCase):
 
         def expire_after_the_read(execute, sql, params, many, context):
             result = execute(sql, params, many, context)
-            if '"self_destruct_policies"."updated_at" DESC' in sql and not expired:
+            if '"self_destruct_policies"."vault_item_id" = ' in sql and not expired:
                 expired.append(None)
                 expired[0] = active.mark_expired('ttl_expired')
             return result
@@ -356,6 +356,51 @@ class PurgeLockTest(TransactionTestCase):
         self.assertEqual(deleted, [0])
         self.assertTrue(EncryptedVaultItem.objects.filter(pk=item.pk).exists())
 
+    def test_a_change_made_without_the_items_lock_is_not_overlooked(self):
+        # As the admin saves one, before the purge reads it and just before it deletes.
+        if connection.vendor == 'sqlite':
+            self.skipTest('needs row locks; runs against Postgres in CI')
+        owner = User.objects.create_user(username='owner', password='p' * 12)
+        item = EncryptedVaultItem.objects.create(
+            user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        policy = SelfDestructPolicy.objects.create(
+            user=owner, vault_item_id=item.id, kinds=[PolicyKind.BURN_AFTER_READ],
+            status=PolicyStatus.EXPIRED)
+        SelfDestructPolicy.objects.update(updated_at=timezone.now() - timedelta(hours=2))
+        deleted, waited = [], []
+
+        def in_thread(work):
+            def run():
+                try:
+                    work()
+                finally:
+                    connections.close_all()
+            return threading.Thread(target=run)
+
+        def revoke():
+            SelfDestructPolicy.objects.filter(pk=policy.pk).update(status=PolicyStatus.REVOKED)
+
+        purge = in_thread(lambda: deleted.append(purge_expired_ciphertext()))
+        with transaction.atomic():
+            revoke()
+            purge.start()
+            purge.join(timeout=10)
+            self.assertEqual(deleted, [0])
+            transaction.set_rollback(True)
+
+        late = in_thread(revoke)
+        delete = EncryptedVaultItem.delete
+
+        def delete_during_a_change(item):
+            late.start()
+            waited.append(_waits_for_a_lock(late))
+            return delete(item)
+
+        with patch.object(EncryptedVaultItem, 'delete', delete_during_a_change):
+            self.assertEqual(purge_expired_ciphertext(), 1)
+        late.join(timeout=10)
+        self.assertEqual(waited, [True])
+
     def test_policy_changes_wait_for_the_purge(self):
         if connection.vendor == 'sqlite':
             self.skipTest('needs row locks; runs against Postgres in CI')
@@ -368,16 +413,16 @@ class PurgeLockTest(TransactionTestCase):
                 user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
             return client.patch(url, {'vault_item_id': str(spare.id)}, format='json')
 
-        for change, expected in (
-                (lambda url: client.post(f'{url}revoke/'), 400),
-                (lambda url: client.patch(url, {'max_uses': 3}, format='json'), 400),
-                (move, 200),
-                (client.delete, 204)):
+        for change, expected, status in (
+                (lambda url: client.post(f'{url}revoke/'), 400, PolicyStatus.EXPIRED),
+                (lambda url: client.patch(url, {'max_uses': 3}, format='json'), 400, PolicyStatus.EXPIRED),
+                (move, 200, PolicyStatus.ACTIVE),
+                (client.delete, 204, PolicyStatus.EXPIRED)):
             item = EncryptedVaultItem.objects.create(
                 user=owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
             policy = SelfDestructPolicy.objects.create(
                 user=owner, vault_item_id=item.id, kinds=[PolicyKind.BURN_AFTER_READ],
-                status=PolicyStatus.EXPIRED)
+                status=status)
             answers = []
 
             def request(change=change, policy=policy, answers=answers):
@@ -425,6 +470,20 @@ class PolicyOwnershipTest(TestCase):
         self.assertEqual(moved.status_code, 400)
         self.assertEqual(SelfDestructPolicy.objects.get().vault_item_id, self.item.id)
         self.assertEqual(self.client.patch(url, {'max_uses': 3}, format='json').status_code, 200)
+
+    def test_a_policy_that_ended_cannot_be_moved_to_another_item(self):
+        spare = EncryptedVaultItem.objects.create(
+            user=self.owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
+        # The active one ended too, but the sweep has not marked it yet.
+        for status in PolicyStatus.values:
+            with self.subTest(status):
+                policy = SelfDestructPolicy.objects.create(
+                    user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.TTL],
+                    expires_at=timezone.now() - timedelta(minutes=1), status=status)
+                moved = self.client.patch(f'/api/self-destruct/policies/{policy.id}/', {
+                    'vault_item_id': str(spare.id)}, format='json')
+                self.assertEqual(moved.status_code, 400)
+        self.assertEqual(self.client.get(f'/api/vault/{spare.id}/').status_code, 200)
 
     def test_a_deadline_extended_during_the_sweep_is_not_expired(self):
         policy = SelfDestructPolicy.objects.create(
@@ -480,8 +539,6 @@ class PolicyOwnershipTest(TestCase):
                 transaction.set_rollback(True)
 
     def test_changing_a_policy_between_two_others_leaves_the_newest_deciding(self):
-        spare = EncryptedVaultItem.objects.create(
-            user=self.owner, item_id=str(uuid.uuid4()), item_type='password', encrypted_data='x')
         policies = [SelfDestructPolicy.objects.create(
             user=self.owner, vault_item_id=self.item.id, kinds=[PolicyKind.BURN_AFTER_READ],
             status=PolicyStatus.EXPIRED) for _ in range(3)]
@@ -491,8 +548,7 @@ class PolicyOwnershipTest(TestCase):
         url = f'/api/self-destruct/policies/{policies[1].id}/'
         for name, change in (
                 ('delete', lambda: self.client.delete(url)),
-                ('revoke', lambda: self.client.post(f'{url}revoke/')),
-                ('move', lambda: self.client.patch(url, {'vault_item_id': str(spare.id)}, format='json'))):
+                ('revoke', lambda: self.client.post(f'{url}revoke/'))):
             with self.subTest(name), transaction.atomic():
                 self.assertLess(change().status_code, 300)
                 self.assertEqual(purge_expired_ciphertext(), 1)

@@ -14,7 +14,7 @@ from .models import PolicyKind, PolicyStatus, SelfDestructPolicy
 logger = logging.getLogger(__name__)
 
 
-def _limit_reached(policy, now):
+def limit_reached(policy, now):
     """The reason this policy's deadline or use limit is over, or None."""
     kinds = set(policy.kinds or [])
     if PolicyKind.TTL in kinds and policy.expires_at and policy.expires_at <= now:
@@ -29,7 +29,7 @@ def extended_since(policy, now):
     """True if this policy expired by a limit that its owner has since moved."""
     return (policy.status == PolicyStatus.EXPIRED
             and policy.last_denied_reason in ('ttl_expired', 'use_limit_exceeded')
-            and not _limit_reached(policy, now))
+            and not limit_reached(policy, now))
 
 
 # Not named self_destruct.tasks.expire_stale_policies, as it was: a worker from before
@@ -48,7 +48,7 @@ def expire_stale_policies() -> int:
 
     qs = SelfDestructPolicy.objects.filter(status=PolicyStatus.ACTIVE)
     for policy in qs.iterator():
-        reason = _limit_reached(policy, now)
+        reason = limit_reached(policy, now)
         if reason and policy.mark_expired(reason):
             flipped += 1
 
@@ -97,10 +97,14 @@ def purge_expired_ciphertext() -> int:
                 # meanwhile is either seen here or refused, its item gone.
                 item = EncryptedVaultItem.objects.select_for_update().filter(
                     id=item_id, user=user_id).first()
-                # Read in one query: a policy can expire without that lock, and between
-                # two queries it would count neither as active nor as just expired.
-                policies = list(SelfDestructPolicy.objects.filter(
-                    user=user_id, vault_item_id=item_id).order_by('-updated_at'))
+                # Locked too, as a read or the admin changes one without that lock. Not
+                # waited for, since the API holds its policy while it waits for the item:
+                # an item whose policy is being changed is left for the next run.
+                # Sorted here, as the database sorts before it has the locks.
+                policies = sorted(
+                    SelfDestructPolicy.objects.select_for_update(nowait=True).filter(
+                        user=user_id, vault_item_id=item_id),
+                    key=lambda policy: policy.updated_at, reverse=True)
                 if (item is None or not policies or policies[0].status != PolicyStatus.EXPIRED
                         or policies[0].updated_at > cutoff
                         or any(p.status == PolicyStatus.ACTIVE for p in policies)):
