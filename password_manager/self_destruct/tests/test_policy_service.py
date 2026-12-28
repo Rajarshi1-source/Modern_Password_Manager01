@@ -25,6 +25,7 @@ from self_destruct.services import policy_service
 from self_destruct.services.geofence import GeofenceEvaluator, haversine_m
 from self_destruct.tasks import expire_stale_policies, purge_expired_ciphertext
 from self_destruct.views import SelfDestructPolicyViewSet
+from vault.models import UserSalt as VaultSalt
 from vault.models.vault_models import EncryptedVaultItem
 
 User = get_user_model()
@@ -134,6 +135,20 @@ class PurgeTest(TestCase):
     def test_an_expired_item_is_deleted(self):
         self._policy(PolicyStatus.EXPIRED)
         self.assertTrue(self._purged())
+
+    def test_a_deleted_item_leaves_the_owners_other_clients_too(self):
+        VaultSalt.objects.create(user=self.owner, salt=b's' * 16, auth_hash=b'h' * 32)
+        client = APIClient()
+        client.force_authenticate(self.owner)
+
+        def synced(last_sync):
+            return client.post('/api/vault/sync/', {'last_sync': last_sync}, format='json').json()
+
+        before = synced((timezone.now() - timedelta(minutes=1)).isoformat())
+        self.assertEqual(before['deleted_items'], [])
+        self._policy(PolicyStatus.EXPIRED)
+        self.assertTrue(self._purged())
+        self.assertEqual(synced(before['sync_time'])['deleted_items'], [self.item.item_id])
 
     def test_another_users_policy_does_not_delete_the_item(self):
         self._policy(PolicyStatus.EXPIRED, User.objects.create_user(username='other', password='p' * 12))

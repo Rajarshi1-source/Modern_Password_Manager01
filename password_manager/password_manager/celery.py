@@ -406,7 +406,7 @@ app.conf.update(
         # Self-destructing passwords: flip expired policies every 5 min
         # and hard-purge ciphertext once an hour.
         'self-destruct-expire-stale-policies': {
-            'task': 'self_destruct.tasks.expire_stale_policies',
+            'task': 'self_destruct.tasks.expire_reached_policies',
             'schedule': crontab(minute='*/5'),
         },
         'self-destruct-purge-expired-ciphertext': {

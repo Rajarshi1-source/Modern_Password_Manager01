@@ -7,6 +7,7 @@ Task modules named ``tasks.py`` are found by ``app.autodiscover_tasks()``.
 import logging
 
 from celery import shared_task
+from django.db import DatabaseError
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,9 @@ def send_password_reset_email(email, ip_address, user_agent):
     return bool(sent)
 
 
-@shared_task(bind=True)
+# Retried, since these jobs have no outbox row: a worker can start before migration 0029
+# has added the column its notice needs.
+@shared_task(bind=True, autoretry_for=(DatabaseError,), retry_backoff=30, max_retries=8)
 def send_recovery_notice(self, user_id, event, ip_address=None, user_agent='',
                          recovery_factor_id=None):
     """Record a recovery notice and email its cancel link
