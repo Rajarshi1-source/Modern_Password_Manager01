@@ -77,7 +77,7 @@ def purge_expired_ciphertext() -> int:
     if not getattr(settings, 'SELF_DESTRUCT_PASSWORDS_ENABLED', True):
         return 0
     try:
-        from vault.models import DeletedItem
+        from vault.models import DeletedItem, UserSalt
         from vault.models.vault_models import EncryptedVaultItem
     except Exception:
         return 0
@@ -93,6 +93,9 @@ def purge_expired_ciphertext() -> int:
     for user_id, item_id in candidates.iterator():
         try:
             with transaction.atomic():
+                # The lock of a sync (vault crud_views), first as there: one running now
+                # would miss the deletion and still tell its client it is up to date.
+                UserSalt.objects.select_for_update().filter(user=user_id).first()
                 # The lock a policy is changed under (views.py): a change made
                 # meanwhile is either seen here or refused, its item gone.
                 item = EncryptedVaultItem.objects.select_for_update().filter(

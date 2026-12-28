@@ -3,6 +3,8 @@ from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from django.conf import settings
+from django.db import transaction
+from django.shortcuts import get_object_or_404
 from vault.models.vault_models import EncryptedVaultItem
 from vault.models import UserSalt
 from vault.serializer import EncryptedVaultItemSerializer
@@ -232,6 +234,12 @@ class VaultItemViewSet(viewsets.ModelViewSet):
                 code="item_not_found"
             )
     
+    @transaction.atomic
+    def perform_update(self, serializer):
+        # Locked, or saving an item that is being deleted would insert it again.
+        get_object_or_404(self.get_queryset().select_for_update(), pk=serializer.instance.pk)
+        serializer.save()
+
     def destroy(self, request, *args, **kwargs):
         """Delete a vault item"""
         try:
