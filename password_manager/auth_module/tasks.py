@@ -7,12 +7,18 @@ Task modules named ``tasks.py`` are found by ``app.autodiscover_tasks()``.
 import logging
 
 from celery import shared_task
-from django.db import DatabaseError
+from django.db import DatabaseError, ProgrammingError
 
 logger = logging.getLogger(__name__)
 
+# For the tasks that write a notice with no outbox row to send it from again: a worker can
+# start before a migration has added a column the notice needs (0029). Only that error,
+# which comes before the email: retrying one after it would send the email twice.
+_RETRY_UNTIL_MIGRATED = {
+    'autoretry_for': (ProgrammingError,), 'retry_backoff': 30, 'max_retries': 8}
 
-@shared_task
+
+@shared_task(**_RETRY_UNTIL_MIGRATED)
 def send_password_reset_email(email, ip_address, user_agent):
     """
     The account-dependent half of POST /api/auth/request_password_reset/.
@@ -131,7 +137,7 @@ def drain_pending_recovery_notices(batch=100):
     return handled
 
 
-@shared_task
+@shared_task(**_RETRY_UNTIL_MIGRATED)
 def notify_passkey_recovery_started(user_id, ip_address=None, user_agent=''):
     """The account-dependent half of passkey-recovery initiate: the view
     enqueues this for every request, so neither its response nor its timing
@@ -176,7 +182,7 @@ def confirmed_guardian_attempts(recovery_setup):
         status='failed', failure_reason=GUARDIAN_EMAIL_NOT_DELIVERED)
 
 
-@shared_task
+@shared_task(**_RETRY_UNTIL_MIGRATED)
 def start_guardian_recovery(email, requester_public_key, device_fingerprint, ip_address, user_agent,
                             requester_token_hash):
     """
