@@ -190,9 +190,11 @@ def _email_notice(notice, superseded):
         sent = send_mail(f'Security notice: {_DESCRIPTIONS[event]}', body, None,
                          [user.email], fail_silently=True)
     if sent:
-        # Only while the link sent is still the notice's (see _claim).
-        notice.email_sent = bool(type(notice).objects.filter(
-            pk=notice.pk, cancel_token_hash=notice.cancel_token_hash).update(email_sent=True))
+        # Now the link sent is the notice's, if it was not (see _claim). The first one
+        # sent stays: a send that outlived its lease may finish after another worker's.
+        type(notice).objects.filter(pk=notice.pk, email_sent=False).update(
+            email_sent=True, cancel_token_hash=notice.cancel_token_hash)
+        notice.email_sent = True
     else:
         logger.warning('Recovery notice %s not delivered by email', notice.id)
     return bool(sent)
@@ -313,10 +315,10 @@ def _claim(pending):
             pending.delete()
             return None
         # Its window stays the one it was written with (see _lock_period). So does its
-        # token, unless SECRET_KEY was changed since: then this one takes over.
+        # token, unless SECRET_KEY was changed since: then this one takes over, but only
+        # once it is sent (_email_notice). Until then an earlier email's link works.
         token = _cancel_token(notice.pk)
         notice.cancel_token_hash = _token_hash(token)
-        notice.save(update_fields=['cancel_token_hash'])
         notice.cancel_link = _cancel_link(token)
     pending.save(update_fields=['attempts', 'next_attempt_at', 'notice'])
     return notice

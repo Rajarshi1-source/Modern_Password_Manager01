@@ -247,14 +247,23 @@ class DeliveryTests(TestCase):
         retry.assert_called_once()
         self.assertTrue(cancel_from_notice(arrived))
 
-    def test_a_retry_after_the_secret_key_changed_sends_a_link_that_works(self):
-        self._pending()
-        with patch('auth_module.recovery_notice.send_mail', return_value=0):
-            drain_pending_recovery_notices()
-        _make_due()
-        with override_settings(SECRET_KEY='another-key-for-this-test'):
-            drain_pending_recovery_notices()
-        self.assertTrue(cancel_from_notice(_link_token(mail.outbox[0])))
+    def test_after_the_secret_key_changed_the_link_is_replaced_only_once_sent(self):
+        for sent in (False, True):
+            with self.subTest(replacement_sent=sent), transaction.atomic():
+                self._pending()
+                with patch('auth_module.recovery_notice.send_mail', return_value=0) as send:
+                    drain_pending_recovery_notices()
+                    first = re.search(r'notice=([A-Za-z0-9_\-]+)', send.call_args.args[1]).group(1)
+                    _make_due()
+                    send.return_value = int(sent)
+                    with override_settings(SECRET_KEY='another-key-for-this-test'):
+                        drain_pending_recovery_notices()
+                    second = re.search(r'notice=([A-Za-z0-9_\-]+)', send.call_args.args[1]).group(1)
+                self.assertNotEqual(first, second)
+                works, does_not = (second, first) if sent else (first, second)
+                self.assertFalse(cancel_from_notice(does_not))
+                self.assertTrue(cancel_from_notice(works))
+                transaction.set_rollback(True)
 
     def test_the_email_is_retried_until_the_link_would_have_closed(self):
         self._pending(attempts=50)  # failures before the notice existed do not count
