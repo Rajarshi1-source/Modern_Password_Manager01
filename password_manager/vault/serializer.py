@@ -15,7 +15,9 @@ class EncryptedVaultItemSerializer(serializers.ModelSerializer):
         # It has a model default of False, so adding it stays backward
         # compatible (not required on create/update).
         fields = ['id', 'item_id', 'encrypted_data', 'item_type', 'favorite', 'created_at', 'updated_at', 'user']
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        # Not the owner either: a client that could change it would put an item in
+        # another account's vault, and out of reach of its self-destruct policy.
+        read_only_fields = ['id', 'created_at', 'updated_at', 'user']
 
 class FolderSerializer(serializers.ModelSerializer):
     """Serializer for vault folders"""

@@ -1014,9 +1014,7 @@ export const VaultProvider = ({ children }) => {
   // EITHER crypto layer (`hasVaultSessionKey`); only the ciphertext (never the
   // plaintext `data`) is sent to the server.
   //
-  // PATCH, not PUT: EncryptedVaultItemSerializer exposes `user` as a writable
-  // (non-read-only) field, so a full PUT would require `user` in the body and
-  // 400. A partial PATCH of just `encrypted_data` is also safer — it never
+  // PATCH, not PUT: a partial PATCH of just `encrypted_data` is safer — it never
   // touches `favorite` (owned by the metadata-only toggleFavorite PATCH) or
   // `item_type`, so an edit can't clobber a concurrent favorite change.
   const updateItem = useCallback(async (item) => {
