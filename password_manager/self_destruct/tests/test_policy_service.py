@@ -151,6 +151,22 @@ class PurgeTest(TestCase):
         self.assertTrue(self._purged())
         self.assertEqual(synced(before['sync_time'])['deleted_items'], [self.item.item_id])
 
+    def test_a_client_that_missed_the_deletion_does_not_bring_the_item_back(self):
+        VaultSalt.objects.create(user=self.owner, salt=b's' * 16, auth_hash=b'h' * 32)
+        client = APIClient()
+        client.force_authenticate(self.owner)
+        last_sync = (timezone.now() - timedelta(minutes=1)).isoformat()
+        self._policy(PolicyStatus.EXPIRED)
+        self.assertTrue(self._purged())
+
+        new_id = str(uuid.uuid4())
+        answer = client.post('/api/vault/sync/', {'last_sync': last_sync, 'items': [
+            {'item_id': item_id, 'item_type': 'password', 'encrypted_data': 'edited'}
+            for item_id in (self.item.item_id, new_id)]}, format='json').json()
+        self.assertEqual(answer['deleted_items'], [self.item.item_id])
+        self.assertEqual(
+            list(EncryptedVaultItem.objects.values_list('item_id', flat=True)), [new_id])
+
     def test_another_users_policy_does_not_delete_the_item(self):
         self._policy(PolicyStatus.EXPIRED, User.objects.create_user(username='other', password='p' * 12))
         self.assertFalse(self._purged())
