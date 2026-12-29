@@ -64,6 +64,17 @@ it('reads Chrome and Firefox frames, without URL queries or fragments', () => {
   expect(stackFrames(undefined)).toEqual([]);
 });
 
+it.each([
+  ['a query with a bracket', `at f (https://a.b/x.js?t=(${SECRET})z:2:3)`, 'at f (https://a.b/x.js:2:3)'],
+  ['a Firefox query with a bracket', `f@https://a.b/x.js?t=${SECRET})z:2:3`, 'f@https://a.b/x.js:2:3'],
+  ['a query that looks like a location', `at f (https://a.b/x.js?t=1:2)${SECRET}:2:3)`, 'at f (https://a.b/x.js:2:3)'],
+  ['an eval frame', `at eval (eval at f (https://a.b/x.js?t=${SECRET}:2:3), <anonymous>:1:1)`,
+    'at eval (eval at f (https://a.b/x.js:2:3), <anonymous>:1:1)'],
+  ['a private method', `at A.#bar (https://a.b/x.js#${SECRET}:2:3)`, 'at A.#bar (https://a.b/x.js:2:3)'],
+])('removes the query or fragment from %s', (_name, line, expected) => {
+  expect(stackFrames({ message: 'boom', stack: line })).toEqual([expected]);
+});
+
 it('never edits a frame that happens to contain the message', () => {
   const frame = 'f@https://a.b/x.js:2:3';
   for (const message of ['x', 'f', '3', '', frame.slice(0, 9)]) {

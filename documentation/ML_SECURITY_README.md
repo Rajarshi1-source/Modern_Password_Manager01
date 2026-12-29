@@ -186,13 +186,10 @@ urlpatterns = [
 
 ### Password Strength
 
-```bash
-POST /api/ml-security/password-strength/predict/
-{
-    "password": "MyP@ssw0rd!2024",
-    "save_prediction": true
-}
+Strength is worked out in the browser (`mlSecurityService.predictPasswordStrength`).
+The password is never sent to the server.
 
+```bash
 GET /api/ml-security/password-strength/history/
 ```
 
@@ -231,7 +228,6 @@ GET /api/ml-security/threat/history/
 ```bash
 POST /api/ml-security/session/analyze/
 {
-    "password": "optional",
     "session_data": {...},
     "behavior_data": {...}
 }
@@ -253,8 +249,8 @@ import PasswordStrengthMeterML from './Components/security/PasswordStrengthMeter
 <PasswordStrengthMeterML 
     password={password}
     showRecommendations={true}
-    onStrengthChange={(strength, confidence) => {
-        console.log(`Password strength: ${strength} (${confidence})`);
+    onStrengthChange={(strength) => {
+        console.log(`Password strength: ${strength}`);
     }}
 />
 ```
@@ -274,9 +270,9 @@ import SessionMonitor from './Components/security/SessionMonitor';
 ### 4. Use ML Service Directly
 
 ```javascript
-// Predict password strength
+// Estimate password strength (on this device)
 const result = await mlSecurityService.predictPasswordStrength('MyPassword123!');
-console.log(result.strength, result.confidence, result.recommendations);
+console.log(result.strength, result.features, result.recommendations);
 
 // Detect session anomalies
 const sessionData = mlSecurityService.collectSessionData();
@@ -399,7 +395,7 @@ Reduce:
 - **Warm-up predictions**: On startup, the backend runs small dummy predictions to trigger TensorFlow's lazy initialization, so **the first real API call is not penalized** by JIT/graph setup.
 - **Expected behavior**:
   - Django logs may show a **single** slow request warning on the very first warm-up phase after deploy/restart.
-  - Subsequent calls to `POST /api/ml-security/password-strength/predict/` should typically complete in a few hundred milliseconds on a normal CPU.
+  - Subsequent calls to `POST /api/ml-security/anomaly/detect/` should typically complete in a few hundred milliseconds on a normal CPU.
 - **If you see repeated slow-request warnings** for ML endpoints:
   - Verify that TensorFlow is installed with CPU/GPU support appropriate for your machine.
   - Make sure pre-trained model files exist under `password_manager/ml_security/trained_models/` (otherwise a fresh model is built in memory and may be slower).

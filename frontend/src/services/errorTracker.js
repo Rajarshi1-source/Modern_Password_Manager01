@@ -40,7 +40,7 @@ export function stackFrames(error) {
   return (strip ? stack.replace(message, '') : stack).split('\n')
     .filter((line) => /^\s*at \S.*:\d+:\d+\)?$/.test(line) || /^[^\s@]*@\S+:\d+:\d+$/.test(line))
     .slice(0, 30)
-    .map((line) => line.replace(/[?#][^\s)]*?(?=:\d+:\d+\)?$)/, ''));
+    .map((line) => line.replace(/[?#]\S*(?=:\d+:\d+(?:\)|$))/g, ''));
 }
 
 class ErrorTracker {

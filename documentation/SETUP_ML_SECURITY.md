@@ -106,20 +106,20 @@ python manage.py runserver
 Open a new terminal and test the endpoints:
 
 ```bash
-# Test password strength prediction (no auth required)
-curl -X POST http://localhost:8000/api/ml-security/password-strength/predict/ \
-  -H "Content-Type: application/json" \
-  -d '{"password": "TestP@ssw0rd123!"}'
+# List the active ML models (use the access token of a signed-in user)
+curl http://localhost:8000/api/ml-security/models/info/ \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
 
-# Expected response:
+# Expected response ("models" is empty until a model is registered):
 # {
 #   "success": true,
-#   "strength": "strong",
-#   "confidence": 0.92,
-#   "features": {...},
-#   "recommendations": [...]
+#   "message": "...",
+#   "models": [...]
 # }
 ```
+
+Password strength has no endpoint to test: it is worked out in the browser, and
+the password is never sent to the server.
 
 **Time estimate:** 1 minute
 
