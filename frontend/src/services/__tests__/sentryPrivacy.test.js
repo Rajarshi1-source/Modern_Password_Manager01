@@ -48,6 +48,12 @@ describe('what an error sends to Sentry', () => {
     expect(body).not.toContain(SECRET);
   });
 
+  it.each([['object', { password: SECRET }], ['string', SECRET]])('says where a thrown %s was caught', async (_name, thrown) => {
+    const { body, event } = await report(thrown);
+    expect(body).not.toContain(SECRET);
+    expect(event.exception.values[0].stacktrace.frames.at(-1).filename).toContain('sentryPrivacy.test.js');
+  });
+
   it('still says what failed and where', async () => {
     const error = new TypeError('x');
     error.stack = 'TypeError: x\n    at save (https://app.example/a.js?t=1:20:7)';

@@ -37,8 +37,9 @@ export function stackFrames(error) {
   // Only a message that spans lines, or is the whole first line, can look like a
   // frame. Any other match may be inside a real one: Firefox stacks have no header.
   const strip = message.includes('\n') || stack.startsWith(`${message}\n`);
+  // Safari's own names are the only ones with a space: any other could be a message.
   return (strip ? stack.replace(message, '') : stack).split('\n')
-    .filter((line) => /^\s*at \S.*:\d+:\d+\)?$/.test(line) || /^[^\s@]*@\S+:\d+:\d+$/.test(line))
+    .filter((line) => /^\s*at \S.*:\d+:\d+\)?$/.test(line) || /^(?:[^\s@]*|(?:global|module|eval) code)@\S+:\d+:\d+$/.test(line))
     .slice(0, 30)
     // The first group keeps a Firefox function name, which can be private: `#f@https://...`.
     .map((line) => line.replace(/(^[^\s@]*@)|[?#]\S*(?=:\d+:\d+(?:\)|$))/g, '$1'));

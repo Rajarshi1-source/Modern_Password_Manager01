@@ -20,7 +20,9 @@ export function cleanBreadcrumb({ type, category, level, timestamp, data }) {
 /** Sentry's own frames can come from lines of the message, so they are read again. */
 export function cleanErrorEvent(event, hint) {
   const thrown = event.exception?.values?.at(-1);
-  const frames = defaultStackParser(stackFrames(hint?.originalException).join('\n'));
+  // A thrown object has no stack; Sentry's synthetic error then says where it was caught.
+  const lines = [hint?.originalException, hint?.syntheticException].map(stackFrames).find((found) => found.length) || [];
+  const frames = defaultStackParser(lines.join('\n'));
   return {
     ...event,
     message: undefined,
