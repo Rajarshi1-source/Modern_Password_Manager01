@@ -40,7 +40,8 @@ export function stackFrames(error) {
   return (strip ? stack.replace(message, '') : stack).split('\n')
     .filter((line) => /^\s*at \S.*:\d+:\d+\)?$/.test(line) || /^[^\s@]*@\S+:\d+:\d+$/.test(line))
     .slice(0, 30)
-    .map((line) => line.replace(/[?#]\S*(?=:\d+:\d+(?:\)|$))/g, ''));
+    // The first group keeps a Firefox function name, which can be private: `#f@https://...`.
+    .map((line) => line.replace(/(^[^\s@]*@)|[?#]\S*(?=:\d+:\d+(?:\)|$))/g, '$1'));
 }
 
 class ErrorTracker {

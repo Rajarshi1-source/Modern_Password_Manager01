@@ -71,6 +71,8 @@ it.each([
   ['an eval frame', `at eval (eval at f (https://a.b/x.js?t=${SECRET}:2:3), <anonymous>:1:1)`,
     'at eval (eval at f (https://a.b/x.js:2:3), <anonymous>:1:1)'],
   ['a private method', `at A.#bar (https://a.b/x.js#${SECRET}:2:3)`, 'at A.#bar (https://a.b/x.js:2:3)'],
+  ['a Firefox private method', `#bar@https://a.b/x.js?u=a@${SECRET}:2:3`, '#bar@https://a.b/x.js:2:3'],
+  ['a nameless Firefox frame', `@https://a.b/x.js#a@${SECRET}:2:3`, '@https://a.b/x.js:2:3'],
 ])('removes the query or fragment from %s', (_name, line, expected) => {
   expect(stackFrames({ message: 'boom', stack: line })).toEqual([expected]);
 });
