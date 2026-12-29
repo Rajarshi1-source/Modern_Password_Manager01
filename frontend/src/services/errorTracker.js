@@ -32,8 +32,12 @@ import axios from 'axios';
  * repeats the error message, and so are the query and fragment of each URL.
  */
 export function stackFrames(error) {
-  const text = String(error?.stack || '').replace(String(error?.message || ''), '');
-  return text.split('\n')
+  const stack = String(error?.stack || '');
+  const message = String(error?.message || '');
+  // Only a message that spans lines, or is the whole first line, can look like a
+  // frame. Any other match may be inside a real one: Firefox stacks have no header.
+  const strip = message.includes('\n') || stack.startsWith(`${message}\n`);
+  return (strip ? stack.replace(message, '') : stack).split('\n')
     .filter((line) => /^\s*at \S.*:\d+:\d+\)?$/.test(line) || /^[^\s@]*@\S+:\d+:\d+$/.test(line))
     .slice(0, 30)
     .map((line) => line.replace(/[?#][^\s)]*?(?=:\d+:\d+\)?$)/, ''));

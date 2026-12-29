@@ -63,3 +63,20 @@ it('reads Chrome and Firefox frames, without URL queries or fragments', () => {
     .toEqual(['f@https://a.b/x.js:2:3', '@https://a.b/y.js:4:5']);
   expect(stackFrames(undefined)).toEqual([]);
 });
+
+it('never edits a frame that happens to contain the message', () => {
+  const frame = 'f@https://a.b/x.js:2:3';
+  for (const message of ['x', 'f', '3', '', frame.slice(0, 9)]) {
+    expect(stackFrames({ message, stack: `${frame}\n` })).toEqual([frame]);
+  }
+  expect(stackFrames({ message: 'x', stack: 'Error: x\n    at x (https://a.b/x.js:2:3)' }))
+    .toEqual(['    at x (https://a.b/x.js:2:3)']);
+});
+
+it.each([
+  ['a nameless one-line message', `at ${SECRET}:1:2`, ''],
+  ['a multi-line message', `x\n${SECRET}@a.js:1:2`, 'Error: '],
+])('drops %s that looks like a frame', (_name, message, prefix) => {
+  expect(stackFrames({ message, stack: `${prefix}${message}\n    at f (https://a.b/y.js:2:3)` }))
+    .toEqual(['    at f (https://a.b/y.js:2:3)']);
+});
