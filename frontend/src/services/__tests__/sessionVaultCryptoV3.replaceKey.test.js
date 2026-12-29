@@ -87,7 +87,7 @@ describe('a master-password change while the key is replaced elsewhere', () => {
     await enroll();
     let answer;
     vi.mocked(axios.get).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
-    const pending = v3.changeMasterPassword(PASSWORD, 'another-password');
+    const pending = v3.changeMasterPassword(PASSWORD, 'another-password', USERNAME);
     const old = { ...server };
     vi.mocked(axios.get).mockResolvedValueOnce(
       { data: { enrolled: true, blob: old.blob, dek_id: SECOND_ID, retired_keys: [] } });
@@ -200,7 +200,7 @@ describe('replaceVaultKey', () => {
     await signIn();
     vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: true, ...server } });
     vi.mocked(axios.put).mockResolvedValue({ data: { dek_id: SECOND_ID } });
-    await v3.changeMasterPassword(PASSWORD, 'a-new-master-password');
+    await v3.changeMasterPassword(PASSWORD, 'a-new-master-password', USERNAME);
     const blob = vi.mocked(axios.put).mock.calls.at(-1)[1].blob;
     v3.clearSessionKey();
     vi.mocked(axios.get).mockResolvedValueOnce({ data: { enrolled: true, ...server, blob } });

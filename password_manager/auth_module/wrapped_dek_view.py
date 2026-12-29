@@ -13,7 +13,10 @@ PUT semantics:
     existing `dek_id`. Refusing to clobber the DEK identity is what
     protects existing recovery factors (each row in
     `RecoveryWrappedDEK` references the same `dek_id`) from being
-    silently orphaned.
+    silently orphaned. It MUST also send `login_verifier`, the proof of
+    the password sign-in checks: GET returns `dek_id`, so without the proof
+    a stolen session could overwrite the only copy of the key that the
+    master password opens.
 """
 import json
 import uuid
@@ -192,16 +195,23 @@ class VaultWrappedDEKView(APIView):
             return Response({'error': 'invalid envelope'}, status=400)
 
         with transaction.atomic():
+            # The account first, then the key, and checked on the locked row: see
+            # VaultKeyReplaceView.
+            user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
             row, created = (
                 VaultWrappedDEK.objects
                 .select_for_update()
-                .get_or_create(user=request.user, defaults={'blob': blob})
+                .get_or_create(user=user, defaults={'blob': blob})
             )
             if not created:
-                # Master-password rotation. Same DEK, new KEK; client
-                # MUST send the existing dek_id to prove DEK possession.
+                # Master-password rotation. Same DEK, new KEK. The dek_id says which
+                # key the envelope holds; the verifier proves the master password.
                 if str(row.dek_id) != str(request.data.get('dek_id') or ''):
                     return Response({'error': 'dek_id mismatch'}, status=409)
+                login_verifier = request.data.get('login_verifier')
+                if (not is_login_verifier(login_verifier) or not user.is_active
+                        or not user.check_password(login_verifier)):
+                    return Response({'error': 'Incorrect master password.'}, status=403)
                 row.blob = _stored_envelope(blob, row)
                 row.rotated_at = timezone.now()
                 row.save(update_fields=['blob', 'rotated_at', 'updated_at'])

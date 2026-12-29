@@ -22,6 +22,8 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from auth_module.quantum_recovery_models import RecoveryAuditLog
+
 # Sibling-unit imports — wrapped in try/except so the test file always
 # loads cleanly. Each test class checks the relevant flag.
 # Narrow exception class on purpose: only ModuleNotFoundError /
@@ -82,6 +84,10 @@ def auth_client(user):
 # Unit 4 — VaultWrappedDEKView
 # ----------------------------------------------------------------------
 
+# What sign-in checks instead of the master password (auth_module/login_verifier.py)
+LOGIN_VERIFIER = base64.b64encode(b'v' * 32).decode()
+
+
 @pytest.mark.skipif(not HAS_WRAPPED_DEK, reason='Unit 1 not landed')
 @pytest.mark.django_db
 class TestVaultWrappedDEKView:
@@ -108,10 +114,48 @@ class TestVaultWrappedDEKView:
         # Rotation without dek_id -> 409
         r2 = auth_client.put(self.URL, {'blob': VALID_BLOB}, format='json')
         assert r2.status_code == 409
-        # Rotation with correct dek_id -> 200, dek_id stable
-        r3 = auth_client.put(self.URL, {'blob': VALID_BLOB, 'dek_id': dek_id}, format='json')
+        # Rotation with correct dek_id and the password's proof -> 200, dek_id stable
+        user.set_password(LOGIN_VERIFIER)
+        user.save()
+        r3 = auth_client.put(self.URL, {'blob': VALID_BLOB, 'dek_id': dek_id,
+                                        'login_verifier': LOGIN_VERIFIER}, format='json')
         assert r3.status_code == 200
         assert r3.json()['dek_id'] == dek_id
+
+    @pytest.mark.parametrize('proof', [
+        None, '', 'masterpw1234', ['x'], base64.b64encode(b'w' * 32).decode()])
+    def test_put_rotation_requires_the_master_password(self, auth_client, user, proof):
+        # GET hands the dek_id to any session, so it proves nothing on its own.
+        dek_id = auth_client.put(self.URL, {'blob': VALID_BLOB}, format='json').json()['dek_id']
+        user.set_password(LOGIN_VERIFIER)
+        user.save()
+        body = {'blob': {**VALID_BLOB, 'wrapped': 'attacker'}, 'dek_id': dek_id}
+        if proof is not None:
+            body['login_verifier'] = proof
+        assert auth_client.put(self.URL, body, format='json').status_code == 403
+        row = VaultWrappedDEK.objects.get(user=user)
+        assert row.blob == VALID_BLOB and row.rotated_at is None
+        assert not RecoveryAuditLog.objects.filter(user=user, event_type='setup_updated').exists()
+
+    @pytest.mark.parametrize('change', ['password', 'locked'])
+    def test_put_rotation_checks_the_account_as_it_is_now(self, user, change):
+        # request.user was read before a recovery or a lock of the account committed.
+        user.set_password(LOGIN_VERIFIER)
+        user.save()
+        row = VaultWrappedDEK.objects.create(user=user, blob=VALID_BLOB)
+        stale = type(user).objects.get(pk=user.pk)
+        if change == 'password':
+            user.set_password(base64.b64encode(b'n' * 32).decode())
+        else:
+            user.is_active = False
+        user.save()
+        c = APIClient()
+        c.force_authenticate(user=stale)
+        body = {'blob': {**VALID_BLOB, 'wrapped': 'late'}, 'dek_id': str(row.dek_id),
+                'login_verifier': LOGIN_VERIFIER}
+        assert c.put(self.URL, body, format='json').status_code == 403
+        row.refresh_from_db()
+        assert row.blob == VALID_BLOB
 
     def test_unauthenticated_rejected(self):
         c = APIClient()
