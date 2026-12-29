@@ -2,25 +2,22 @@
 ML Security API Views
 
 Provides REST API endpoints for all ML-based security features:
-- Password strength prediction
+- Password strength history
 - Anomaly detection
 - Threat analysis
 - Behavior profiling
 """
 
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
-from rest_framework.permissions import IsAuthenticated, AllowAny
-from rest_framework.throttling import UserRateThrottle, AnonRateThrottle
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.response import Response
 from rest_framework import status
 from django.contrib.auth.models import User
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 import logging
-import hashlib
 import json
-
-from django.conf import settings
 
 from .ml_models import get_model
 from .models import (
@@ -41,94 +38,9 @@ class MLSecurityThrottle(UserRateThrottle):
 
 
 # ============================================================================
-# PASSWORD STRENGTH PREDICTION
+# PASSWORD STRENGTH HISTORY
+# No endpoint here takes a plain password: strength is computed in the browser.
 # ============================================================================
-
-@api_view(['POST'])
-@permission_classes([AllowAny])  # Allow for signup flow
-@throttle_classes([AnonRateThrottle, MLSecurityThrottle])
-def predict_password_strength(request):
-    """
-    Predict password strength using LSTM model
-    
-    POST Data:
-    {
-        "password": "string",
-        "save_prediction": boolean (optional, default: false)
-    }
-    
-    Returns:
-    {
-        "success": true,
-        "strength": "strong",
-        "confidence": 0.92,
-        "features": {...},
-        "recommendations": [...]
-    }
-    """
-    try:
-        password = request.data.get('password')
-        save_prediction = request.data.get('save_prediction', False)
-        
-        if not password:
-            return error_response("Password is required", status_code=status.HTTP_400_BAD_REQUEST)
-        
-        # Get password strength model
-        model = get_model('password_strength')
-        if model is None:
-            return error_response(
-                "Password strength model not available",
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        
-        # Make prediction
-        prediction = model.predict(password)
-        
-        # Save prediction if requested and user is authenticated
-        if save_prediction and request.user.is_authenticated:
-            # Computationally-expensive dedup digest. SHA-256 (and
-            # plain HMAC-SHA256) are too cheap for password-derived
-            # data — an attacker who steals the table can brute-force
-            # at GPU speeds. PBKDF2-HMAC-SHA256 with a per-user salt
-            # derived from SECRET_KEY+user.pk keeps the digest
-            # deterministic (so dedup still works), unique per-user
-            # (so cross-user correlation fails), and slow enough to
-            # frustrate offline cracking.
-            per_user_salt = hashlib.sha256(
-                f"{settings.SECRET_KEY}:{request.user.pk}".encode()
-            ).digest()
-            password_hash = hashlib.pbkdf2_hmac(
-                "sha256",
-                password.encode(),
-                per_user_salt,
-                iterations=200_000,
-            ).hex()
-            
-            PasswordStrengthPrediction.objects.create(
-                user=request.user,
-                password_hash=password_hash,
-                strength=prediction['strength'],
-                confidence_score=prediction['confidence'],
-                entropy=prediction['features']['entropy'],
-                character_diversity=prediction['features']['character_diversity'],
-                length=prediction['features']['length'],
-                has_numbers=prediction['features']['has_numbers'],
-                has_uppercase=prediction['features']['has_uppercase'],
-                has_lowercase=prediction['features']['has_lowercase'],
-                has_special=prediction['features']['has_special'],
-                contains_common_patterns=prediction['features']['contains_common_patterns'],
-                guessability_score=prediction['features']['guessability_score']
-            )
-        
-        return success_response(prediction)
-    
-    except Exception as e:
-        logger.error(f"Error in password strength prediction: {str(e)}")
-        return error_response(
-            "Failed to predict password strength",
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
-
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
@@ -499,11 +411,10 @@ def get_ml_model_info(request):
 @throttle_classes([MLSecurityThrottle])
 def batch_analyze_session(request):
     """
-    Perform all ML analyses on a session (password strength, anomaly, threat)
+    Perform all ML analyses on a session (anomaly, threat)
     
     POST Data:
     {
-        "password": "string" (optional),
         "session_data": {...},
         "behavior_data": {...}
     }
@@ -511,20 +422,12 @@ def batch_analyze_session(request):
     Returns:
     {
         "success": true,
-        "password_strength": {...},
         "anomaly_detection": {...},
         "threat_analysis": {...}
     }
     """
     try:
         result = {}
-        
-        # Password strength analysis (if provided)
-        password = request.data.get('password')
-        if password:
-            model = get_model('password_strength')
-            if model:
-                result['password_strength'] = model.predict(password)
         
         # Anomaly detection
         session_data = request.data.get('session_data', {})

@@ -149,7 +149,6 @@ path('api/health/', health_check, name='api-health-check'),
 
 | Endpoint | View | Status |
 |----------|------|--------|
-| `POST /api/ml-security/password-strength/predict/` | Predict Password Strength | ✅ |
 | `GET /api/ml-security/password-strength/history/` | Password Strength History | ✅ |
 | `POST /api/ml-security/anomaly/detect/` | Detect Anomaly | ✅ |
 | `GET /api/ml-security/behavior/profile/` | Get Behavior Profile | ✅ |

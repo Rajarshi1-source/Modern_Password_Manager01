@@ -1,0 +1,65 @@
+/** Error reports carry only fields that cannot hold a secret. */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import axios, { AxiosError } from 'axios';
+import { errorTracker, stackFrames } from '../errorTracker';
+
+const SECRET = 'Sup3rSecret-Passw0rd!';
+const sent = () => axios.post.mock.calls.map(([, body]) => body);
+
+function failedRequest() {
+  const error = new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE',
+    { url: '/api/x/', data: JSON.stringify({ password: SECRET }), headers: { Authorization: SECRET } });
+  error.response = { status: 500, data: { echoed: SECRET } };
+  return error;
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(axios, 'post').mockResolvedValue({});
+  vi.spyOn(errorTracker, 'originalConsoleError').mockImplementation(() => {});
+  window.history.replaceState(null, '', `/reset-password/MQ/${SECRET}?t=${SECRET}`);
+});
+
+describe('what an error report sends', () => {
+  it.each([
+    ['a logged request error', () => console.error('Failed:', failedRequest())],
+    ['a logged string and object', () => console.error(`Bad value ${SECRET}`, { password: SECRET })],
+    ['a JSON.parse error', () => { try { JSON.parse(SECRET); } catch (e) { errorTracker.captureError(e, 'Vault'); } }],
+    ['a multi-line message', () => errorTracker.captureError(new Error(`x\n    at ${SECRET} (a.js:1:2)`), 'Vault')],
+    ['an API error', () => errorTracker.captureAPIError(failedRequest(), '/api/x/', { password: SECRET })],
+    ['a validation error', () => errorTracker.captureValidationError('Too short', 'password', SECRET)],
+    ['a component error', () => errorTracker.captureComponentError(new Error('x'), 'Form', { password: SECRET })],
+    ['caller metadata', () => errorTracker.captureError(new Error('x'), 'Auth', { email: SECRET })],
+    ['an unhandled rejection', () => window.dispatchEvent(
+      Object.assign(new Event('unhandledrejection'), { reason: failedRequest() }))],
+  ])('has no secret for %s', (_name, fail) => {
+    errorTracker.setUserContext({ email: SECRET });
+    fail();
+    expect(sent()).toHaveLength(1);
+    expect(JSON.stringify(sent())).not.toContain(SECRET);
+    expect(Object.keys(sent()[0]).sort()).toEqual(['error', 'session', 'type']);
+  });
+
+  it('keeps no request or argument in the local log', () => {
+    errorTracker.clearErrors();
+    errorTracker.clearUserContext();
+    window.history.replaceState(null, '', '/');
+    console.error('Failed:', failedRequest());
+    expect(JSON.stringify(errorTracker.getErrors())).not.toContain(SECRET);
+  });
+
+  it('still says what failed and where', () => {
+    console.error('Failed:', failedRequest());
+    expect(sent()[0].error).toMatchObject({ type: 'AxiosError', status: 500, context: 'ConsoleError', severity: 'warning' });
+    expect(sent()[0].error.frames.join()).toMatch(/errorTracker\.privacy\.test/);
+  });
+});
+
+it('reads Chrome and Firefox frames, without URL queries or fragments', () => {
+  const frames = (stack) => stackFrames({ message: 'boom', stack });
+  expect(frames('Error: boom\n    at f (https://a.b/x.js?v=1:2:3)\n    at https://a.b/y#t:4:5'))
+    .toEqual(['    at f (https://a.b/x.js:2:3)', '    at https://a.b/y:4:5']);
+  expect(frames('f@https://a.b/x.js?v=1:2:3\n@https://a.b/y.js:4:5\n'))
+    .toEqual(['f@https://a.b/x.js:2:3', '@https://a.b/y.js:4:5']);
+  expect(stackFrames(undefined)).toEqual([]);
+});

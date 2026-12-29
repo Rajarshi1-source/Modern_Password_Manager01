@@ -103,7 +103,7 @@ Each module includes:
 ```http
 POST   /api/auth/passkey/register/begin/        # Start passkey registration
 GET    /api/vault/items/?metadata_only=true     # List items with metadata only
-POST   /api/ml-security/password-strength/predict/  # Predict password strength
+POST   /api/ml-security/anomaly/detect/         # Detect a session anomaly
 ```
 
 ---

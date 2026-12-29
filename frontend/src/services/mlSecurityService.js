@@ -2,12 +2,13 @@
  * ML Security Service
  * 
  * Provides client-side interface to ML security endpoints:
- * - Password strength prediction
+ * - Password strength (on this device)
  * - Anomaly detection
  * - Threat analysis
  */
 
 import axios from 'axios';
+import { estimatePasswordStrength } from './passwordStrength';
 
 // Use relative paths in development to leverage Vite proxy
 const API_URL = import.meta.env.VITE_API_URL || 
@@ -22,22 +23,12 @@ class MLSecurityService {
      */
     
     /**
-     * Predict password strength using LSTM model
+     * Estimate password strength on this device; the password is never sent.
      * @param {string} password - Password to analyze
-     * @param {boolean} save - Whether to save prediction to database
-     * @returns {Promise} Prediction results
+     * @returns {Promise} Strength, features and recommendations
      */
-    async predictPasswordStrength(password, save = false) {
-        try {
-            const response = await axios.post(`${ML_API_BASE}/password-strength/predict/`, {
-                password,
-                save_prediction: save
-            });
-            return response.data;
-        } catch (error) {
-            console.error('Password strength prediction error:', error);
-            throw this._handleError(error);
-        }
+    async predictPasswordStrength(password) {
+        return estimatePasswordStrength(password);
     }
     
     /**
@@ -373,7 +364,7 @@ class MLSecurityService {
             console.warn('FHE strength check failed, falling back to standard:', error);
             
             // Fallback to regular strength check
-            const fallbackResult = await this.predictPasswordStrength(password, false);
+            const fallbackResult = await this.predictPasswordStrength(password);
             return {
                 ...fallbackResult,
                 fheEnabled: false,
@@ -408,7 +399,7 @@ class MLSecurityService {
             
             // Fallback to individual checks
             const results = await Promise.all(
-                passwords.map(pwd => this.predictPasswordStrength(pwd, false))
+                passwords.map(pwd => this.predictPasswordStrength(pwd))
             );
             
             return {
@@ -493,7 +484,7 @@ class MLSecurityService {
         try {
             // Run both analyses in parallel
             const [mlResult, adversarialResult] = await Promise.all([
-                this.predictPasswordStrength(password, false),
+                this.predictPasswordStrength(password),
                 this.analyzePasswordAdversarial(password, false)
             ]);
             
