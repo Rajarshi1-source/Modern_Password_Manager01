@@ -89,21 +89,12 @@ function App() {
 ### Password Strength
 
 ```javascript
-// Using fetch API
-const response = await fetch('http://localhost:8000/api/ml-security/password-strength/predict/', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-  },
-  body: JSON.stringify({
-    password: 'MyPassword123!',
-    save_prediction: true
-  })
-});
+// Runs in the browser; the password is never sent to the server
+import mlSecurityService from './services/mlSecurityService';
 
-const result = await response.json();
-console.log(result.strength);  // "strong"
-console.log(result.confidence);  // 0.92
+const result = await mlSecurityService.predictPasswordStrength(password);
+console.log(result.strength);  // "very_weak" to "very_strong"
+console.log(result.features.guesses_log10);  // Guesses needed, as a power of ten
 console.log(result.recommendations);  // Array of recommendations
 ```
 
@@ -281,9 +272,8 @@ INSTALLED_APPS = [
 
 1. **Use Batch Analysis**: Combine multiple checks in one API call
    ```javascript
-   // Instead of 3 separate calls:
+   // Instead of 2 separate calls:
    const result = await mlSecurityService.batchAnalyzeSession({
-     password: pwd,
      session_data: sessionData,
      behavior_data: behaviorData
    });
