@@ -149,7 +149,7 @@ describe('sessionVaultCryptoV3 master-password verification', () => {
     });
     vi.mocked(axios.put).mockResolvedValue({ data: { dek_id: DEK_ID } });
 
-    await v3.changeMasterPassword(RIGHT, NEW);
+    await v3.changeMasterPassword(RIGHT, NEW, 'alice');
 
     await expect(v3.verifyMasterPassword(NEW)).resolves.toBe(true);
     await expect(v3.verifyMasterPassword(RIGHT)).rejects.toThrow(
@@ -173,7 +173,7 @@ describe('sessionVaultCryptoV3 master-password verification', () => {
     });
     vi.mocked(axios.put).mockRejectedValue(new Error('network down'));
 
-    await expect(v3.changeMasterPassword(RIGHT, NEW)).rejects.toThrow(
+    await expect(v3.changeMasterPassword(RIGHT, NEW, 'alice')).rejects.toThrow(
       'network down',
     );
 

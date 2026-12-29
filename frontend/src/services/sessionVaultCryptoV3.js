@@ -355,15 +355,32 @@ export async function unlockWithMasterPassword(masterPassword) {
   return { dekId: sessionDEKId };
 }
 
-export async function changeMasterPassword(oldPassword, newPassword) {
+/**
+ * Re-wrap the same DEK under `newPassword`. Changes the vault only, not the
+ * password sign-in checks (`change_master` does that).
+ *
+ * The server asks for proof of the password sign-in checks now, so that a stolen
+ * session cannot overwrite the envelope. That is `oldPassword`, except after an
+ * email reset, which has already moved sign-in to another: pass it as
+ * `signInPassword` then.
+ *
+ * @param {string} oldPassword - The one the vault opens with now.
+ * @param {string} newPassword
+ * @param {string} username - Account name the login verifier is derived from.
+ * @param {string} [signInPassword]
+ */
+export async function changeMasterPassword(
+  oldPassword, newPassword, username, signInPassword = oldPassword,
+) {
   if (!sessionDEK) throw new Error('Vault is locked.');
   const { data } = await axios.get(WRAPPED_DEK_URL, READS_RETIRED_KEYS);
   const dekX = await unwrapDEK(data.blob, oldPassword, { extractable: true });
   const saltBytes = randomBytes(16);
   const kek = await deriveKEK(newPassword, saltBytes);
   const blob = await wrapDEK(dekX, kek, DEFAULT_KDF, saltBytes);
+  const loginVerifier = await deriveLoginVerifier(signInPassword, username);
   // The id that came with the key wrapped here: the session's may have changed since.
-  await axios.put(WRAPPED_DEK_URL, { blob, dek_id: data.dek_id });
+  await axios.put(WRAPPED_DEK_URL, { blob, dek_id: data.dek_id, login_verifier: loginVerifier });
   // Refresh AFTER the PUT succeeds, so a failed rotation leaves the cache
   // describing the password that is still in force. Skipping this would
   // make `verifyMasterPassword` keep accepting the OLD password and reject

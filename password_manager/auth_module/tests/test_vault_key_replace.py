@@ -279,7 +279,8 @@ class TestReplaceKey:
         served = client.get(WRAPPED_URL, {'retired_keys': 1}).json()
         assert served['blob'] == NEW_BLOB
         changed = {**NEW_BLOB, 'salt': 'newer'}  # a master-password change keeps it so
-        r = client.put(WRAPPED_URL, {'blob': changed, 'dek_id': served['dek_id']}, format='json')
+        r = client.put(WRAPPED_URL, {'blob': changed, 'dek_id': served['dek_id'],
+                                     'login_verifier': VERIFIER}, format='json')
         assert r.status_code == 200
         wrapped.refresh_from_db()
         assert wrapped.blob == {**changed, 'v': 'wdek-2'}
@@ -287,7 +288,8 @@ class TestReplaceKey:
 
     def test_a_vault_never_replaced_is_stored_as_sent(self, client, wrapped):
         changed = {**OLD_BLOB, 'salt': 'newer'}
-        r = client.put(WRAPPED_URL, {'blob': changed, 'dek_id': str(wrapped.dek_id)}, format='json')
+        r = client.put(WRAPPED_URL, {'blob': changed, 'dek_id': str(wrapped.dek_id),
+                                     'login_verifier': VERIFIER}, format='json')
         assert r.status_code == 200
         wrapped.refresh_from_db()
         assert wrapped.blob == changed

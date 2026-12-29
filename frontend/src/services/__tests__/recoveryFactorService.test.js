@@ -38,12 +38,13 @@ describe('recoveryFactorService — wrapped-DEK endpoints', () => {
     expect(axios.put).toHaveBeenCalledWith('/api/auth/vault/wrapped-dek/', { blob: { v: 'wdek-1' } });
   });
 
-  it('putWrappedDEK includes dek_id when provided', async () => {
+  it('putWrappedDEK includes dek_id and the password proof when rotating', async () => {
     axios.put.mockResolvedValueOnce({ data: { success: true, dek_id: 'd' } });
-    await putWrappedDEK({ v: 'wdek-1' }, 'd');
+    await putWrappedDEK({ v: 'wdek-1' }, 'd', 'proof');
     expect(axios.put).toHaveBeenCalledWith('/api/auth/vault/wrapped-dek/', {
       blob: { v: 'wdek-1' },
       dek_id: 'd',
+      login_verifier: 'proof',
     });
   });
 });

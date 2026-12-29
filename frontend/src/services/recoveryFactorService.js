@@ -39,14 +39,16 @@ export async function getWrappedDEK() {
  * a new UUID. On subsequent PUTs (master-password rotation) `dekId` MUST
  * match the user's current `dek_id`; otherwise the server returns 409.
  * Refusing to clobber DEK identity is what protects existing recovery
- * factors from being silently orphaned.
+ * factors from being silently orphaned. A rotation also needs
+ * `loginVerifier`, the proof of the current sign-in password (403 without it).
  *
  * @param {object} blob   - Opaque envelope produced by sessionVaultCryptoV3.
  * @param {string} [dekId] - Existing dek_id when rotating; omit on first PUT.
+ * @param {string} [loginVerifier] - From deriveLoginVerifier, when rotating.
  * @returns {Promise<{success: true, dek_id: string}>}
  */
-export async function putWrappedDEK(blob, dekId) {
-  const body = dekId ? { blob, dek_id: dekId } : { blob };
+export async function putWrappedDEK(blob, dekId, loginVerifier) {
+  const body = dekId ? { blob, dek_id: dekId, login_verifier: loginVerifier } : { blob };
   const { data } = await axios.put(`${BASE}/wrapped-dek/`, body);
   return data;
 }

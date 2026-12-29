@@ -20,7 +20,7 @@ vi.mock('argon2-browser', () => ({
 }));
 
 // In-memory wrapped-DEK store, keyed by URL.
-const serverState = { wrappedDek: null, dekId: null, factors: [] };
+const serverState = { wrappedDek: null, dekId: null, factors: [], signIn: null, lastPut: null };
 
 vi.mock('axios', () => {
   const get = vi.fn(async (url) => {
@@ -37,6 +37,12 @@ vi.mock('axios', () => {
         err.response = { status: 409 };
         throw err;
       }
+      if (serverState.wrappedDek && body.login_verifier !== serverState.signIn) {
+        const err = new Error('Incorrect master password.');
+        err.response = { status: 403 };
+        throw err;
+      }
+      serverState.lastPut = body;
       serverState.wrappedDek = body.blob;
       if (!serverState.dekId) serverState.dekId = `dek-${Date.now()}`;
       return { data: { success: true, dek_id: serverState.dekId } };
@@ -181,13 +187,33 @@ describe('sessionVaultCryptoV3 — payload versioning', () => {
 describe('sessionVaultCryptoV3 — change-master-password', () => {
   it('keeps dek_id stable across rotation', async () => {
     const v3 = await import('../sessionVaultCryptoV3.js');
+    const { deriveLoginVerifier } = await import('../loginVerifier.js');
+    serverState.signIn = await deriveLoginVerifier('old-pw', 'alice');
     const { dekId: idBefore } = await v3.enrollWithMasterPassword('old-pw');
-    await v3.changeMasterPassword('old-pw', 'new-pw');
+    await v3.changeMasterPassword('old-pw', 'new-pw', 'alice');
     expect(serverState.dekId).toBe(idBefore);
     // Items encrypted before rotation must still decrypt after rotation
     // — same DEK, just re-wrapped under the new KEK.
     v3.clearSessionKey();
     await v3.unlockWithMasterPassword('new-pw');
+    expect(v3.hasSessionKey()).toBe(true);
+    // The proof is the derived verifier; neither password is in the request.
+    expect(Object.keys(serverState.lastPut).sort()).toEqual(['blob', 'dek_id', 'login_verifier']);
+    expect(JSON.stringify(serverState.lastPut)).not.toMatch(/old-pw|new-pw/);
+  });
+
+  it('proves the sign-in password an email reset has set, not the one the vault opens with', async () => {
+    const v3 = await import('../sessionVaultCryptoV3.js');
+    const { deriveLoginVerifier } = await import('../loginVerifier.js');
+    serverState.signIn = await deriveLoginVerifier('after-reset', 'alice');
+    await v3.enrollWithMasterPassword('before-reset');
+    const before = serverState.wrappedDek;
+    await expect(v3.changeMasterPassword('before-reset', 'after-reset', 'alice'))
+      .rejects.toThrow('Incorrect master password.');
+    expect(serverState.wrappedDek).toBe(before);
+    await v3.changeMasterPassword('before-reset', 'after-reset', 'alice', 'after-reset');
+    v3.clearSessionKey();
+    await v3.unlockWithMasterPassword('after-reset');
     expect(v3.hasSessionKey()).toBe(true);
   });
 });
