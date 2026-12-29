@@ -55,6 +55,10 @@ describe('what an error report sends', () => {
   });
 });
 
+it('does not take a message with an address for a Safari frame', () => {
+  expect(stackFrames(new Error(`note ${SECRET}@https://a.b/x:1:2`)).join()).not.toContain(SECRET);
+});
+
 it('reads Chrome and Firefox frames, without URL queries or fragments', () => {
   const frames = (stack) => stackFrames({ message: 'boom', stack });
   expect(frames('Error: boom\n    at f (https://a.b/x.js?v=1:2:3)\n    at https://a.b/y#t:4:5'))
@@ -72,6 +76,7 @@ it.each([
     'at eval (eval at f (https://a.b/x.js:2:3), <anonymous>:1:1)'],
   ['a private method', `at A.#bar (https://a.b/x.js#${SECRET}:2:3)`, 'at A.#bar (https://a.b/x.js:2:3)'],
   ['a Firefox private method', `#bar@https://a.b/x.js?u=a@${SECRET}:2:3`, '#bar@https://a.b/x.js:2:3'],
+  ['Safari top-level code', `global code@https://a.b/x.js?t=${SECRET}:2:3`, 'global code@https://a.b/x.js:2:3'],
   ['a nameless Firefox frame', `@https://a.b/x.js#a@${SECRET}:2:3`, '@https://a.b/x.js:2:3'],
 ])('removes the query or fragment from %s', (_name, line, expected) => {
   expect(stackFrames({ message: 'boom', stack: line })).toEqual([expected]);
