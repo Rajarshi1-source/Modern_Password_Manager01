@@ -16,21 +16,25 @@ const PREDICTABLE = new Set(['spatial', 'sequence', 'repeat', 'date', 'regex']);
 export async function estimatePasswordStrength(password) {
   const { guessesLog10, sequence } = (await loadDefaultEstimator())(password);
   const strength = BANDS.find(([limit]) => guessesLog10 < limit)[1];
+  const guessable = guessesLog10 < 10;
+  const predictable = sequence.some((match) => PREDICTABLE.has(match.pattern));
+  // Words are a weakness only in a guessable password: a good passphrase is all words.
+  const commonWords = guessable && sequence.some((match) => match.pattern === 'dictionary');
   const features = {
     length: password.length,
     has_uppercase: /[A-Z]/.test(password),
     has_lowercase: /[a-z]/.test(password),
     has_numbers: /\d/.test(password),
     has_special: /[^A-Za-z0-9]/.test(password),
-    contains_common_patterns: sequence.some((match) => PREDICTABLE.has(match.pattern)),
+    contains_common_patterns: predictable || commonWords,
     guesses_log10: guessesLog10,
   };
 
   const recommendations = [];
-  if (guessesLog10 < 10) {
+  if (guessable) {
     if (password.length < 12) recommendations.push('Use at least 12 characters');
-    if (features.contains_common_patterns) recommendations.push('Avoid dates, repeats and keyboard patterns');
-    if (sequence.some((match) => match.pattern === 'dictionary')) {
+    if (predictable) recommendations.push('Avoid dates, repeats and keyboard patterns');
+    if (commonWords) {
       recommendations.push('Avoid common words and passwords, even with numbers or symbols added');
     }
     recommendations.push('Try a passphrase of four or more unrelated words');
