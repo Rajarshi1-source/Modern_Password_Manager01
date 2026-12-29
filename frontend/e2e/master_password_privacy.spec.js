@@ -13,13 +13,15 @@ test('no request carries the typed master password', async ({ page }) => {
   const encoded = [PASSWORD, encodeURIComponent(PASSWORD), Buffer.from(PASSWORD).toString('base64')];
   const leaks = [];
   const posts = [];
+  const requests = [];
   const check = (where, text) => {
     if (encoded.some((secret) => text.includes(secret))) leaks.push(where);
   };
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
     if (request.method() === 'POST') posts.push(pathname);
-    check(pathname, [request.url(), JSON.stringify(request.headers()), request.postData() || ''].join('\n'));
+    requests.push(request);
+    check(pathname, [request.url(), request.postData() || ''].join('\n'));
   });
   page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => check(socket.url(), String(payload))));
 
@@ -41,6 +43,11 @@ test('no request carries the typed master password', async ({ page }) => {
     }
   }, PASSWORD);
   await reported;
+
+  // headers() leaves out cookies; allHeaders() waits for what was really sent.
+  await Promise.all(requests.map(async (request) => {
+    check(new URL(request.url()).pathname, JSON.stringify(await request.allHeaders()));
+  }));
 
   expect(leaks).toEqual([]);
 });
