@@ -18,6 +18,9 @@ if (import.meta.env.VITE_SENTRY_DSN) {
       // fragment after it leaves the address bar, so a guardian link gets none.
       ...(linkToken() ? [] : [Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true })]),
     ],
+    // Console lines carry whatever was logged, such as an Axios error with the
+    // request body in it, so none are attached to events or replays.
+    beforeBreadcrumb: (crumb) => (crumb.category === 'console' ? null : crumb),
     tracesSampleRate: parseFloat(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE || '0.1'),
     replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 1.0,

@@ -1,7 +1,7 @@
 /**
- * ML-Powered Password Strength Meter
+ * Password Strength Meter
  * 
- * Uses LSTM neural network to predict password strength in real-time
+ * Estimates password strength on this device; the password is never sent.
  * Provides detailed feedback and recommendations
  */
 
@@ -76,11 +76,6 @@ const StrengthLabel = styled.div`
       if (props.$strengthLevel === 'very_strong') return '#20c997';
       return '#6c757d';
     }};
-  }
-  
-  .confidence {
-    font-size: 12px;
-    color: ${props => props.theme?.textSecondary || '#6c757d'};
   }
 `;
 
@@ -169,10 +164,10 @@ const PasswordStrengthMeterML = ({ password, showRecommendations = true, onStren
           
           // Notify parent component of strength change
           if (onStrengthChange) {
-            onStrengthChange(result.strength, result.confidence);
+            onStrengthChange(result.strength);
           }
         } catch (err) {
-          setError(err.message || 'Failed to analyze password');
+          setError('Password strength is unavailable right now');
           console.error('Password strength prediction error:', err);
         } finally {
           setLoading(false);
@@ -222,7 +217,7 @@ const PasswordStrengthMeterML = ({ password, showRecommendations = true, onStren
       <Container>
         <StrengthLabel>
           <span className="strength-text">Password Strength</span>
-          <MLBadge>ML-Powered</MLBadge>
+          <MLBadge>On this device</MLBadge>
         </StrengthLabel>
         <StrengthBar>
           <StrengthIndicator $strength={0} $strengthLevel="none" />
@@ -236,13 +231,8 @@ const PasswordStrengthMeterML = ({ password, showRecommendations = true, onStren
       <StrengthLabel $strengthLevel={prediction?.strength}>
         <span className="strength-text">
           {loading ? 'Analyzing...' : strengthLabel || 'Password Strength'}
-          <MLBadge>ML-Powered</MLBadge>
+          <MLBadge>On this device</MLBadge>
         </span>
-        {prediction && !loading && (
-          <span className="confidence">
-            Confidence: {(prediction.confidence * 100).toFixed(0)}%
-          </span>
-        )}
       </StrengthLabel>
       
       <StrengthBar>
@@ -252,7 +242,7 @@ const PasswordStrengthMeterML = ({ password, showRecommendations = true, onStren
         />
       </StrengthBar>
       
-      {loading && <LoadingIndicator>Analyzing with neural network...</LoadingIndicator>}
+      {loading && <LoadingIndicator>Checking on this device...</LoadingIndicator>}
       
       {error && <ErrorMessage>{error}</ErrorMessage>}
       
@@ -288,13 +278,9 @@ const PasswordStrengthMeterML = ({ password, showRecommendations = true, onStren
           
           {/* Advanced Metrics */}
           <FeatureGrid>
-            <Feature $met={prediction.features.entropy > 60}>
+            <Feature $met={prediction.features.guesses_log10 >= 10}>
               <span className="icon">🔐</span>
-              Entropy: {prediction.features.entropy.toFixed(1)}
-            </Feature>
-            <Feature $met={prediction.features.guessability_score < 30}>
-              <span className="icon">🎯</span>
-              Guessability: {prediction.features.guessability_score.toFixed(0)}%
+              Guesses needed: {`10^${Math.round(prediction.features.guesses_log10)}`}
             </Feature>
           </FeatureGrid>
           

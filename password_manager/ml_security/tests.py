@@ -455,89 +455,29 @@ class AnomalyDetectionUtilityTest(TestCase):
 # API VIEW TESTS (Unit Level)
 # ==============================================================================
 
-class PasswordStrengthAPITest(TestCase):
-    """Test Password Strength API views"""
-    
+class PlainPasswordEndpointsTest(TestCase):
+    """The server takes no plain password: strength is computed in the browser."""
+
     def setUp(self):
         self.client = APIClient()
-        self.user = User.objects.create_user(
-            username='testuser',
-            email='test@example.com',
-            password='testpass123'
-        )
-        self.client.force_authenticate(user=self.user)
-        self.url = reverse('ml_security:password-strength-check')
-    
+        self.client.force_authenticate(user=User.objects.create_user(username='testuser'))
+
+    def test_the_prediction_endpoints_are_gone(self):
+        for name in ('predict', 'check'):
+            response = self.client.post(
+                f'/api/ml-security/password-strength/{name}/',
+                {'password': 'TestPassword123!', 'save_prediction': True}, format='json')
+            self.assertEqual(response.status_code, 404)
+        self.assertFalse(PasswordStrengthPrediction.objects.exists())
+
     @patch('ml_security.views.get_model')
-    def test_password_strength_api_success(self, mock_get_model):
-        """Test successful password strength prediction"""
-        mock_model = MagicMock()
-        mock_model.predict.return_value = {
-            'strength': 'strong',
-            'confidence': 0.85,
-            'strength_score': 0.85,
-            'feedback': 'Strong password!',
-            'features': {
-                'entropy': 45.0, 'character_diversity': 0.8, 'length': 16,
-                'has_numbers': True, 'has_uppercase': True, 'has_lowercase': True,
-                'has_special': True, 'contains_common_patterns': False,
-                'guessability_score': 15.0,
-            },
-            'recommendations': [],
-        }
-        mock_get_model.return_value = mock_model
-        
+    def test_session_analysis_ignores_a_password(self, mock_get_model):
         response = self.client.post(
-            self.url,
-            data=json.dumps({'password': 'TestPassword123!'}),
-            content_type='application/json'
-        )
-        
+            reverse('ml_security:batch_analyze_session'), {'password': 'TestPassword123!'}, format='json')
+
         self.assertEqual(response.status_code, 200)
-    
-    def test_password_strength_api_missing_password(self):
-        """Test API with missing password"""
-        response = self.client.post(
-            self.url,
-            data=json.dumps({}),
-            content_type='application/json'
-        )
-        
-        self.assertEqual(response.status_code, 400)
-        data = response.json()
-        self.assertFalse(data.get('success', True))
-        self.assertIn('message', data)
-    
-    @patch('ml_security.views.get_model')
-    def test_password_strength_creates_database_record(self, mock_get_model):
-        """Test that API call creates database record"""
-        mock_model = MagicMock()
-        mock_model.predict.return_value = {
-            'strength': 'moderate',
-            'confidence': 0.75,
-            'features': {
-                'entropy': 30.0, 'character_diversity': 0.6, 'length': 7,
-                'has_numbers': True, 'has_uppercase': False, 'has_lowercase': True,
-                'has_special': False, 'contains_common_patterns': False,
-                'guessability_score': 40.0,
-            },
-            'recommendations': [],
-        }
-        mock_get_model.return_value = mock_model
-        
-        initial_count = PasswordStrengthPrediction.objects.count()
-        
-        response = self.client.post(
-            self.url,
-            data=json.dumps({'password': 'test123', 'save_prediction': True}),
-            content_type='application/json'
-        )
-        
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            PasswordStrengthPrediction.objects.count(),
-            initial_count + 1
-        )
+        self.assertNotIn('password_strength', response.json())
+        mock_get_model.assert_not_called()
 
 
 class AnomalyDetectionAPITest(TestCase):
@@ -679,50 +619,6 @@ class MLSecurityIntegrationTest(TestCase):
             email='test@example.com',
             password='testpass123'
         )
-    
-    def test_complete_password_strength_flow(self):
-        """Test complete flow: API call -> prediction -> database storage"""
-        client = APIClient()
-        client.force_authenticate(user=self.user)
-        
-        with patch('ml_security.views.get_model') as mock_get_model:
-            mock_model = MagicMock()
-            mock_model.predict.return_value = {
-                'strength': 'strong',
-                'confidence': 0.85,
-                'features': {
-                    'entropy': 45.0,
-                    'character_diversity': 0.8,
-                    'length': 12,
-                    'has_numbers': True,
-                    'has_uppercase': True,
-                    'has_lowercase': True,
-                    'has_special': True,
-                    'contains_common_patterns': False,
-                    'guessability_score': 15.0,
-                },
-                'recommendations': [],
-                'strength_score': 0.85,
-                'feedback': 'Strong!',
-            }
-            mock_get_model.return_value = mock_model
-            
-            # Make API call (save_prediction=True to trigger DB storage)
-            response = client.post(
-                reverse('ml_security:password-strength-check'),
-                data=json.dumps({'password': 'TestPass123!', 'save_prediction': True}),
-                content_type='application/json'
-            )
-            
-            # Verify response
-            self.assertEqual(response.status_code, 200)
-            
-            # Verify database record
-            prediction = PasswordStrengthPrediction.objects.filter(
-                user=self.user
-            ).first()
-            self.assertIsNotNone(prediction)
-            self.assertEqual(prediction.confidence_score, 0.85)
     
     def test_complete_anomaly_detection_flow(self):
         """Test complete flow: API call -> detection -> database storage -> alert"""

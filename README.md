@@ -5124,9 +5124,8 @@ WebSocket:    wss://api.securevault.com/ws/
 │   ├── POST   emergency-request/      # Request emergency access
 │   └── GET    emergency-vault/{id}/   # Access emergency vault
 │
-├── ml-security/                       # ML Security (10 endpoints) ⭐
+├── ml-security/                       # ML Security (9 endpoints) ⭐
 │   ├── password-strength/
-│   │   ├── POST   predict/            # Predict strength (LSTM)
 │   │   ├── POST   predict-fhe/        # FHE encrypted strength check
 │   │   └── GET    history/            # Prediction history
 │   ├── anomaly/
@@ -5251,12 +5250,6 @@ curl -X POST http://localhost:8000/api/auth/token/ \
 # List Vault Items
 curl http://localhost:8000/api/vault/items/ \
   -H "Authorization: Bearer <token>"
-
-# Predict Password Strength
-curl -X POST http://localhost:8000/api/ml-security/password-strength/predict/ \
-  -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{"password": "MyP@ssw0rd123!"}'
 
 # FHE Encrypted Strength Check (password never sent in plaintext)
 curl -X POST http://localhost:8000/api/fhe/strength-check/ \

@@ -27,6 +27,18 @@
 
 import axios from 'axios';
 
+/**
+ * The code locations of a stack trace. The text above them is dropped because it
+ * repeats the error message, and so are the query and fragment of each URL.
+ */
+export function stackFrames(error) {
+  const text = String(error?.stack || '').replace(String(error?.message || ''), '');
+  return text.split('\n')
+    .filter((line) => /^\s*at \S.*:\d+:\d+\)?$/.test(line) || /^[^\s@]*@\S+:\d+:\d+$/.test(line))
+    .slice(0, 30)
+    .map((line) => line.replace(/[?#][^\s)]*?(?=:\d+:\d+\)?$)/, ''));
+}
+
 class ErrorTracker {
   constructor() {
     this.errors = [];
@@ -70,12 +82,9 @@ class ErrorTracker {
     // Unhandled promise rejections
     window.addEventListener('unhandledrejection', (event) => {
       this.captureError(
-        new Error(event.reason),
+        event.reason instanceof Error ? event.reason : new Error(event.reason),
         'UnhandledPromiseRejection',
-        {
-          promise: true,
-          reason: event.reason
-        },
+        { promise: true },
         'error'
       );
     });
@@ -100,10 +109,12 @@ class ErrorTracker {
       // Prevent infinite loop: don't capture errors from errorTracker itself
       const errorString = args.join(' ');
       if (!errorString.includes('[ErrorTracker]')) {
+        // The arguments themselves are not kept: an Axios error holds the
+        // request it failed on, which can include a password.
         this.captureError(
-          new Error(errorString),
+          args.find((arg) => arg instanceof Error) || new Error(errorString),
           'ConsoleError',
-          { arguments: args },
+          {},
           'warning'
         );
       }
@@ -143,6 +154,8 @@ class ErrorTracker {
       type: error.name || 'Error',
       message: error.message || String(error),
       stack: error.stack || new Error().stack,
+      frames: stackFrames(error),
+      status: error.response?.status,
       
       // Context
       context: context,
@@ -260,7 +273,9 @@ class ErrorTracker {
   }
 
   /**
-   * Report error to backend
+   * Report error to backend. Only the fields named here are sent. Messages,
+   * metadata, user context and page URLs can hold passwords, decrypted data or
+   * link tokens (Chrome's JSON.parse errors quote the text), so they stay here.
    */
   async reportError(errorEntry) {
     try {
@@ -269,14 +284,12 @@ class ErrorTracker {
         error: {
           id: errorEntry.id,
           type: errorEntry.type,
-          message: errorEntry.message,
-          stack: errorEntry.stack,
+          frames: errorEntry.frames,
+          status: errorEntry.status,
           context: errorEntry.context,
           severity: errorEntry.severity,
           timestamp: errorEntry.timestamp
         },
-        metadata: errorEntry.metadata,
-        user: errorEntry.user,
         session: this.sessionId
       });
     } catch (error) {
@@ -415,12 +428,10 @@ class ErrorTracker {
   /**
    * Capture API error
    */
-  captureAPIError(error, endpoint, requestData = {}) {
+  captureAPIError(error, endpoint) {
     const metadata = {
       endpoint,
-      requestData,
-      statusCode: error.response?.status,
-      responseData: error.response?.data
+      statusCode: error.response?.status
     };
 
     const severity = error.response?.status >= 500 ? 'critical' : 'error';
@@ -431,18 +442,18 @@ class ErrorTracker {
   /**
    * Capture component error
    */
-  captureComponentError(error, componentName, props = {}) {
-    return this.captureError(error, `Component:${componentName}`, { props }, 'error');
+  captureComponentError(error, componentName) {
+    return this.captureError(error, `Component:${componentName}`, {}, 'error');
   }
 
   /**
    * Capture validation error
    */
-  captureValidationError(message, field, value) {
+  captureValidationError(message, field) {
     return this.captureError(
       new Error(message),
       'ValidationError',
-      { field, value },
+      { field },
       'warning'
     );
   }
@@ -470,11 +481,11 @@ export { ErrorTracker };
 export const captureError = (error, context, metadata, severity) => 
   errorTracker.captureError(error, context, metadata, severity);
 
-export const captureAPIError = (error, endpoint, requestData) => 
-  errorTracker.captureAPIError(error, endpoint, requestData);
+export const captureAPIError = (error, endpoint) => 
+  errorTracker.captureAPIError(error, endpoint);
 
-export const captureComponentError = (error, componentName, props) => 
-  errorTracker.captureComponentError(error, componentName, props);
+export const captureComponentError = (error, componentName) => 
+  errorTracker.captureComponentError(error, componentName);
 
 export const setUserContext = (context) => 
   errorTracker.setUserContext(context);

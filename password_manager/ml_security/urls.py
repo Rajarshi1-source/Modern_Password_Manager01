@@ -9,9 +9,7 @@ from . import predictive_intent_views
 app_name = 'ml_security'
 
 urlpatterns = [
-    # Password Strength Prediction
-    path('password-strength/predict/', views.predict_password_strength, name='predict_password_strength'),
-    path('password-strength/check/', views.predict_password_strength, name='password-strength-check'),
+    # Password Strength
     path('password-strength/history/', views.get_password_strength_history, name='password_strength_history'),
     path('password-strength/fhe/', views.predict_password_strength_fhe, name='predict_password_strength_fhe'),
     
