@@ -159,7 +159,6 @@ class ErrorBoundary extends React.Component {
   reportError = (error, errorInfo) => {
     Sentry.withScope((scope) => {
       scope.setExtra('componentStack', errorInfo.componentStack);
-      scope.setExtra('url', window.location.href);
       Sentry.captureException(error);
     });
   };
