@@ -77,12 +77,9 @@ This document provides a comprehensive summary of all newly implemented advanced
 - Stream encryption for memory-efficient large file handling
 
 #### API Endpoints:
-```
-POST /api/performance/crypto/generate-key/
-POST /api/performance/crypto/derive-key/
-POST /api/performance/crypto/test/
-GET  /api/performance/crypto/info/
-```
+
+None. The `/api/performance/crypto/` endpoints were removed because they took
+passwords, keys and plaintext on the server.
 
 #### Frontend Implementation (`frontend/src/services/xchachaEncryption.js`):
 - Browser-compatible encryption using SubtleCrypto API

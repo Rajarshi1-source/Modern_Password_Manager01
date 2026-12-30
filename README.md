@@ -2207,11 +2207,9 @@ password_manager/
 │       └── prepare_export                  # Encrypted export
 │
 ├── 📁 fhe_service/                         # Fully Homomorphic Encryption
-│   ├── 📄 views.py                         # FHE endpoints (663 lines)
-│   │   ├── fhe_encrypt                     # Encrypt with FHE
-│   │   ├── fhe_strength_check              # Password strength
-│   │   ├── fhe_batch_strength              # Batch evaluation
-│   │   └── fhe_search                      # Encrypted search
+│   ├── 📄 views.py                         # FHE endpoints
+│   │   ├── generate_keys / get_keys        # FHE key management
+│   │   └── fhe_status / fhe_metrics        # Service status and metrics
 │   ├── 📄 models.py                        # FHE models (287 lines)
 │   │   ├── FHEKeyStore                     # User FHE keys
 │   │   ├── FHEComputationCacheModel        # Computation cache
@@ -2341,7 +2339,6 @@ frontend/src/
 │   │   └── deleteItem()                    # Soft delete
 │   ├── 📄 useKyber.js                      # Kyber WASM/Worker
 │   ├── 📄 useBehavioralRecovery.js         # Recovery hook
-│   ├── 📄 useBiometricReauth.js            # Biometric re-auth
 │   ├── 📄 useBreachWebSocket.js            # Breach alerts
 │   └── 📄 useSecureSession.js              # Session management
 │
@@ -2377,8 +2374,7 @@ frontend/src/
 │   │   ├── 📄 PasswordStrengthMeter.jsx    # Strength meter
 │   │   ├── 📄 PasswordStrengthMeterML.jsx  # ML-powered strength
 │   │   ├── 📄 SessionMonitor.jsx           # Session monitoring
-│   │   ├── 📄 AccountProtection.jsx        # Account protection
-│   │   └── 📄 BiometricReauth.jsx          # Re-authentication
+│   │   └── 📄 AccountProtection.jsx        # Account protection
 │   │
 │   ├── 📁 sharedfolders/                   # Shared Folders
 │   │   ├── 📄 SharedFoldersDashboard.jsx   # Dashboard (376 lines)
@@ -4298,52 +4294,11 @@ SecureVault implements **Fully Homomorphic Encryption** to enable server-side co
 | 3 | Full FHE | ~500ms | Encrypted search, batch ops | TenSEAL (SEAL) |
 | 4 | Cached FHE | ~1ms | Repeated operations | Redis cache |
 
-### FHE Password Strength Flow
+### Password Strength Runs in the Browser
 
-```mermaid
-sequenceDiagram
-    participant U as User
-    participant C as Client (Browser)
-    participant R as FHE Router
-    participant F as FHE Service
-    participant CA as Redis Cache
-
-    U->>C: Type password
-    
-    Note over C: Client-side FHE encryption
-    C->>C: Generate/load FHE keys from IndexedDB
-    C->>C: Encrypt password with TFHE
-    
-    C->>R: POST /api/fhe/strength-check/
-    Note right of C: {encrypted_password, budget, metadata}
-    
-    R->>CA: Check cache (operation hash)
-    
-    alt Cache Hit
-        CA->>R: Return cached result
-        R->>C: Encrypted strength score
-    else Cache Miss
-        R->>R: Evaluate computational budget
-        R->>R: Select optimal tier
-        
-        alt Tier 2: Hybrid
-            R->>F: Route to Concrete-Python
-            F->>F: FHE strength computation
-        else Tier 3: Full FHE
-            R->>F: Route to TenSEAL
-            F->>F: SIMD batch computation
-        end
-        
-        F->>CA: Cache result
-        F->>R: Return encrypted score
-        R->>C: Encrypted strength score
-    end
-    
-    C->>C: Decrypt result with client key
-    C->>U: Display strength meter
-    
-    Note over C,F: Server NEVER sees plaintext password!
-```
+`fheService.checkPasswordStrength()` scores the password on the device and sends
+nothing. The server holds no key for client ciphertexts, so any server-side check
+would need the plaintext password; those endpoints have been removed.
 
 ### FHE Key Management
 
@@ -5139,7 +5094,7 @@ WebSocket:    wss://api.securevault.com/ws/
 │   ├── POST   session/analyze/        # Batch session analysis
 │   └── GET    models/info/            # ML model info
 │
-├── performance/                       # Performance Monitoring (16 endpoints)
+├── performance/                       # Performance Monitoring (12 endpoints)
 │   ├── GET    summary/                # Performance summary
 │   ├── GET    system-health/          # System health
 │   ├── GET    endpoints/              # Endpoint performance
@@ -5152,12 +5107,7 @@ WebSocket:    wss://api.securevault.com/ws/
 │   ├── GET    dependencies/           # Dependencies status
 │   ├── GET    ml-predictions/         # ML predictions
 │   ├── POST   optimize/               # Optimize performance
-│   ├── POST   frontend/               # Frontend report
-│   └── crypto/
-│       ├── POST   generate-key/       # Generate encryption key
-│       ├── POST   derive-key/         # Derive key
-│       ├── POST   test/               # Test encryption
-│       └── GET    info/               # Crypto info
+│   └── POST   frontend/               # Frontend report
 │
 ├── behavioral-recovery/               # Behavioral Recovery (12 endpoints)
 │   ├── POST   initiate/               # Initiate recovery
@@ -5189,11 +5139,7 @@ WebSocket:    wss://api.securevault.com/ws/
 │   ├── GET    status/                 # Kyber algorithm status
 │   └── GET    metrics/                # NTT performance metrics
 │
-├── fhe/                               # FHE Operations (8 endpoints) ⭐
-│   ├── POST   encrypt/                # Encrypt data with FHE
-│   ├── POST   strength-check/         # FHE password strength check
-│   ├── POST   batch-strength/         # Batch strength evaluation
-│   ├── POST   search/                 # Encrypted search
+├── fhe/                               # FHE Operations (4 endpoints) ⭐
 │   ├── keys/
 │   │   ├── POST   generate/           # Generate FHE keys
 │   │   └── GET    /                   # Get user's FHE keys
@@ -5250,16 +5196,6 @@ curl -X POST http://localhost:8000/api/auth/token/ \
 # List Vault Items
 curl http://localhost:8000/api/vault/items/ \
   -H "Authorization: Bearer <token>"
-
-# FHE Encrypted Strength Check (password never sent in plaintext)
-curl -X POST http://localhost:8000/api/fhe/strength-check/ \
-  -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "encrypted_password": "<base64_fhe_ciphertext>",
-    "password_length": 14,
-    "budget": {"max_latency_ms": 1000, "min_accuracy": 0.9}
-  }'
 
 # Get FHE Service Status
 curl http://localhost:8000/api/fhe/status/ \
@@ -5597,7 +5533,7 @@ The GitHub Actions workflow (`.github/workflows/ci.yml`) includes:
 | `behavioral_recovery/services/recovery_orchestrator.py` | Recovery flow orchestration |
 | `blockchain/views.py` | Blockchain anchoring endpoints (390 lines) |
 | `blockchain/services/blockchain_anchor_service.py` | Merkle tree & Web3 integration |
-| `fhe_service/views.py` | FHE API endpoints (663 lines) - encrypt, strength check, search |
+| `fhe_service/views.py` | FHE API endpoints - keys, status, metrics |
 | `fhe_service/models.py` | FHE models (287 lines) - keystore, cache, operation logs |
 | `fhe_service/services/concrete_service.py` | Concrete-Python FHE operations |
 | `fhe_service/services/seal_service.py` | TenSEAL batch SIMD operations |

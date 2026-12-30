@@ -1,11 +1,10 @@
 """
 URL configuration for Shared Services API
-Includes Performance Monitoring and Cryptography
+Includes Performance Monitoring
 """
 
 from django.urls import path
 from shared import performance_views
-from shared.views import crypto_views
 
 app_name = 'shared'
 
@@ -33,11 +32,5 @@ urlpatterns = [
     
     # Frontend performance reporting
     path('frontend/', performance_views.frontend_performance_report, name='frontend'),
-    
-    # Cryptography API
-    path('crypto/generate-key/', crypto_views.generate_encryption_key, name='generate-key'),
-    path('crypto/derive-key/', crypto_views.derive_key, name='derive-key'),
-    path('crypto/test/', crypto_views.test_encryption, name='test-encryption'),
-    path('crypto/info/', crypto_views.get_crypto_info, name='crypto-info'),
 ]
 

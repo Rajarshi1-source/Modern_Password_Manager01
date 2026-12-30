@@ -94,6 +94,8 @@ curl http://localhost:8000/api/vault/ \
 
 ## 🔐 3. Biometric Re-authentication
 
+> **Removed:** the `BiometricReauth` component and `useBiometricReauth` hook no longer exist. They were never used, and the password fallback sent the typed master password to the server.
+
 ### Integration Guide
 
 #### Step 1: Import Components

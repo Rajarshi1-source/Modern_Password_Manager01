@@ -176,10 +176,6 @@ path('api/health/', health_check, name='api-health-check'),
 | `GET /api/performance/ml-predictions/` | ML Predictions | ✅ |
 | `POST /api/performance/optimize/` | Optimize Performance | ✅ |
 | `POST /api/performance/frontend/` | Frontend Report | ✅ |
-| `POST /api/performance/crypto/generate-key/` | Generate Crypto Key | ✅ |
-| `POST /api/performance/crypto/derive-key/` | Derive Key | ✅ |
-| `POST /api/performance/crypto/test/` | Test Encryption | ✅ |
-| `GET /api/performance/crypto/info/` | Crypto Info | ✅ |
 
 ### 7. Analytics Module (`/api/analytics/`) ✅
 

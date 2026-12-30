@@ -165,7 +165,9 @@ ALLOWED_IP_RANGES=203.0.113.0/24,198.51.100.0/24
 
 ---
 
-### 3. ✅ Biometric Re-authentication for Sensitive Operations
+### 3. Biometric Re-authentication for Sensitive Operations
+
+> **Removed:** the `BiometricReauth` component and `useBiometricReauth` hook no longer exist. They were never used, and the password fallback sent the typed master password to the server.
 
 **Purpose:** Require additional authentication (biometric or password) before performing critical operations.
 

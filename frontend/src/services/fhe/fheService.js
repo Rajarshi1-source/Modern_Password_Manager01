@@ -45,10 +45,6 @@ const FHE_CONFIG = {
   
   // API endpoints
   ENDPOINTS: {
-    ENCRYPT: '/api/fhe/encrypt/',
-    STRENGTH_CHECK: '/api/fhe/strength-check/',
-    BATCH_STRENGTH: '/api/fhe/batch-strength/',
-    SEARCH: '/api/fhe/search/',
     GENERATE_KEYS: '/api/fhe/keys/generate/',
     GET_KEYS: '/api/fhe/keys/',
     STATUS: '/api/fhe/status/',
@@ -430,13 +426,9 @@ class FHEService {
   /**
    * Check password strength on this device.
    *
-   * Computed locally; nothing about the password leaves the client. This
-   * used to upload a (simulated or TFHE) ciphertext as `encrypted_password`
-   * to /api/fhe/strength-check/, which reads `password`, so every call was a
-   * 400 that fell back to this same local estimate. Fixing the field name
-   * would mean sending the plaintext password, and no server backend can
-   * evaluate these client ciphertexts (there is no TFHE server key), so the
-   * upload is gone rather than repaired.
+   * Computed locally; nothing about the password leaves the client. No server
+   * backend can evaluate these client ciphertexts (there is no TFHE server
+   * key), so a server check would need the plaintext password.
    *
    * @param {string} password - Password to check
    * @returns {Object} Strength result (computedOn: 'client', fheUsed: false)
@@ -448,8 +440,7 @@ class FHEService {
   /**
    * Check strength for multiple passwords on this device.
    *
-   * Local for the same reason as checkPasswordStrength: the batch endpoint
-   * reads `passwords` (plaintext), not the `encrypted_passwords` this sent.
+   * Local for the same reason as checkPasswordStrength.
    *
    * @param {string[]} passwords - Passwords to check
    * @returns {Object[]} Strength results, in input order
@@ -465,9 +456,7 @@ class FHEService {
   /**
    * Encrypted vault search is not supported.
    *
-   * This uploaded `encrypted_query` plus an unsalted SHA-256 of the query
-   * (dictionary-attackable) to /api/fhe/search/, which reads a plaintext
-   * `query` and so rejected every call. Nothing is sent now.
+   * The server could only search with a plaintext query. Nothing is sent.
    *
    * @throws {Error} Always
    */
