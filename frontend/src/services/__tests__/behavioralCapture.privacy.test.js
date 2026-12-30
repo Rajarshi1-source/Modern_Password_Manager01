@@ -93,6 +93,16 @@ describe('BehavioralCaptureEngine', () => {
     expect(localStorage.getItem(OLD_KEY)).toBeNull();
   });
 
+  it('forgets the whole profile when cleared, as on sign-out', () => {
+    const engine = new BehavioralCaptureEngine();
+    engine.keystrokeDynamics.stats.totalKeys = 5;
+    engine.semanticBehaviors.trackPasswordCopy();
+    engine.clearProfile();
+
+    expect(engine.keystrokeDynamics.stats.totalKeys).toBe(0);
+    expect(engine.semanticBehaviors.stats.passwordCopies).toBe(0);
+  });
+
   it('writes no profile to browser storage, not even when capture stops', async () => {
     const engine = new BehavioralCaptureEngine({ autoStart: false, enableAmbientIngest: false });
     // This collector throws today (it lacks _mean), which hides everything a
