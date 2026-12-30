@@ -98,7 +98,7 @@ Located in: `frontend/src/services/behavioralCapture/`
 - **KeystrokeDynamics.js** - Captures 80+ typing features
   - Key press duration, flight time, rhythm patterns
   - Error correction behavior
-  - Timing only: typed letters are never kept, secret fields are skipped
+  - Timing only: typed letters are never kept, and only a short list of ordinary fields is recorded
   
 - **MouseBiometrics.js** - Captures 60+ mouse features
   - Velocity curves, acceleration, trajectory

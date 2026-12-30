@@ -8,20 +8,17 @@
  * - Error correction behavior
  * - Shift/modifier key usage
  *
- * Timing and counts only: which letters were typed is never kept, and secret
- * fields are skipped, so a password cannot be rebuilt from this data.
+ * Timing and counts only: which letters were typed is never kept, and only
+ * ordinary fields are recorded, so a password cannot be rebuilt from this data.
  */
 
-// "Show password" turns a password field into a text field, so remember it.
-const seenAsPassword = new WeakSet();
+// Only these fields are recorded. Secrets are typed into too many places
+// (recovery keys, codes, wills, notes) to list the ones to skip, so a field
+// that is not named here is left alone.
+const RECORDED_FIELD = /^(search|email|url|username|name|title|category|typing-sample)$/;
 
-function isSecretField(element) {
-  if (element?.type === 'password') seenAsPassword.add(element);
-  return seenAsPassword.has(element)
-    || /passw|one-time-code|cc-(number|csc)/i.test(
-      `${element?.autocomplete} ${element?.name} ${element?.id}`,
-    );
-}
+const isRecorded = (field) => field?.type !== 'password'
+  && [field?.type, field?.name, field?.id].some((value) => RECORDED_FIELD.test(value));
 
 export class KeystrokeDynamics {
   constructor() {
@@ -79,13 +76,16 @@ export class KeystrokeDynamics {
    * Handle keydown event
    */
   handleKeyDown = (event) => {
-    if (isSecretField(event.target)) return;
+    if (!isRecorded(event.target)) {
+      this._forgetOpenKeys();
+      return;
+    }
 
     const timestamp = performance.now();
     const key = event.key;
     
-    // Store keydown time
-    this.keyDownTimes.set(key, timestamp);
+    // Store keydown time. The code stays the same if Shift is released first.
+    this.keyDownTimes.set(event.code || key, timestamp);
     
     // Track special keys
     if (key === 'Shift') this.stats.shiftUsage++;
@@ -102,24 +102,20 @@ export class KeystrokeDynamics {
    * Handle keyup event
    */
   handleKeyUp = (event) => {
-    if (isSecretField(event.target)) {
-      // The next gap would span the time spent typing the secret.
-      this.lastKeyUp = null;
+    if (!isRecorded(event.target)) {
+      this._forgetOpenKeys();
       return;
     }
 
     const timestamp = performance.now();
-    const key = event.key;
+    const key = event.code || event.key;
+    
+    // Pressed in another field: focus moved here before the release
+    if (!this.keyDownTimes.has(key)) return;
     
     // Calculate press duration (dwell time)
-    if (this.keyDownTimes.has(key)) {
-      const downTime = this.keyDownTimes.get(key);
-      const pressDuration = timestamp - downTime;
-      
-      this.stats.pressDurations.push(pressDuration);
-      
-      this.keyDownTimes.delete(key);
-    }
+    this.stats.pressDurations.push(timestamp - this.keyDownTimes.get(key));
+    this.keyDownTimes.delete(key);
     
     // Calculate flight time (inter-key latency)
     if (this.lastKeyUp) {
@@ -130,6 +126,14 @@ export class KeystrokeDynamics {
     this.lastKeyUp = timestamp;
     this.stats.totalKeys++;
   };
+  
+  /**
+   * Drop unfinished timings, or the next one would span the skipped field
+   */
+  _forgetOpenKeys() {
+    this.keyDownTimes.clear();
+    this.lastKeyUp = null;
+  }
   
   /**
    * Handle keypress event

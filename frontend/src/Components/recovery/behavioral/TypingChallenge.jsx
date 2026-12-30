@@ -257,6 +257,7 @@ const TypingChallenge = ({ challenge, onComplete, challengeNumber, totalChalleng
       </SentenceDisplay>
       
       <TypingInput
+        name="typing-sample"
         value={typedText}
         onChange={handleTextChange}
         placeholder="Start typing here..."
