@@ -14,13 +14,27 @@ const field = (attributes) => {
   return input;
 };
 
-const type = (element, text) => [...text].forEach((key) => {
-  element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-  element.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
-});
+const type = (element, text) => {
+  element.focus();
+  [...text].forEach((key) => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    element.value += key;
+    element.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+  });
+};
 
 /** Everything the recorder holds, Maps included. */
 const dump = (value) => JSON.stringify(value, (_, v) => (v instanceof Map ? [...v] : v));
+
+/** Whether a page element can be reached from here; its value would be too. */
+const holdsElement = (value, seen = new Set()) => {
+  if (value instanceof Node) return true;
+  if (!value || typeof value !== 'object' || seen.has(value)) return false;
+  seen.add(value);
+  const inner = value instanceof WeakRef ? [value.deref()]
+    : [...(value instanceof Map ? [...value].flat() : []), ...Object.values(value)];
+  return inner.some((item) => holdsElement(item, seen));
+};
 
 beforeEach(() => {
   recorder = new KeystrokeDynamics();
@@ -50,6 +64,20 @@ describe('KeystrokeDynamics', () => {
     expect(recorder.stats.flightTimes).toEqual([]);
   });
 
+  it.each([
+    ['a password field', { type: 'password' }],
+    ['a revealed password field', { type: 'text', name: 'password' }],
+    ['a recorded field', { type: 'text', name: 'username' }],
+  ])('keeps no reference to %s', (_, attributes) => {
+    const input = field(attributes);
+    type(input, SECRET);
+    expect(input.value).toBe(SECRET);
+    expect(holdsElement(recorder)).toBe(false);
+
+    input.remove();
+    expect(holdsElement(recorder)).toBe(false);
+  });
+
   it('does not measure the time spent in a password field', () => {
     const username = field({ type: 'text', name: 'username' });
     type(username, 'a');
@@ -66,12 +94,15 @@ describe('KeystrokeDynamics', () => {
     const send = (element, event) => element.dispatchEvent(
       new KeyboardEvent(event, { key: 'Tab', code: 'Tab', bubbles: true }),
     );
+    username.focus();
     send(username, 'keydown');
+    password.focus();
     send(password, 'keyup');
     expect(recorder.keyDownTimes.size).toBe(0);
 
     type(password, SECRET);
     send(password, 'keydown');
+    username.focus();
     send(username, 'keyup');
     expect(recorder.stats.totalKeys).toBe(0);
     expect(recorder.stats.pressDurations).toEqual([]);
@@ -83,7 +114,9 @@ describe('KeystrokeDynamics', () => {
     const send = (element, event) => element.dispatchEvent(
       new KeyboardEvent(event, { key: 'Tab', code: 'Tab', bubbles: true }),
     );
+    username.focus();
     send(username, 'keydown');
+    url.focus();
     send(url, 'keyup');
     expect(recorder.stats.totalKeys).toBe(0);
 
