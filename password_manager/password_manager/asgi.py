@@ -28,8 +28,6 @@ from ml_dark_web import routing as ml_dark_web_routing
 from adversarial_ai import routing as adversarial_ai_routing
 from security import routing as security_routing
 from ml_security import routing as ml_security_routing
-from neuro_feedback import routing as neuro_feedback_routing
-from cognitive_auth import routing as cognitive_auth_routing
 from biometric_liveness import routing as biometric_liveness_routing
 from mesh_deaddrop import routing as mesh_deaddrop_routing
 
@@ -39,8 +37,6 @@ websocket_urlpatterns = (
     adversarial_ai_routing.websocket_urlpatterns +
     security_routing.websocket_urlpatterns +
     ml_security_routing.websocket_urlpatterns +
-    neuro_feedback_routing.websocket_urlpatterns +
-    cognitive_auth_routing.websocket_urlpatterns +
     biometric_liveness_routing.websocket_urlpatterns +
     mesh_deaddrop_routing.websocket_urlpatterns
 )

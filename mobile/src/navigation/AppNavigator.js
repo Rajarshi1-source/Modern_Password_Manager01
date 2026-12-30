@@ -24,12 +24,6 @@ import NaturalEntropyScreen from '../screens/NaturalEntropyScreen';
 // Import duress code screen
 import DuressCodeScreen from '../screens/DuressCodeScreen';
 
-// Import neuro-feedback training screen
-import NeuroTrainingScreen from '../screens/NeuroTrainingScreen';
-
-// Import cognitive verification screen
-import CognitiveVerificationScreen from '../screens/CognitiveVerificationScreen';
-
 // Import biometric liveness screen
 import LivenessVerificationScreen from '../screens/LivenessVerificationScreen';
 
@@ -152,16 +146,6 @@ const SettingsNavigator = () => (
       name="DuressCode" 
       component={DuressCodeScreen}
       options={{ headerTitle: 'Duress Protection', headerShown: false }}
-    />
-    <MainStack.Screen 
-      name="NeuroTraining" 
-      component={NeuroTrainingScreen}
-      options={{ headerTitle: 'Neuro Training', headerShown: false }}
-    />
-    <MainStack.Screen 
-      name="CognitiveVerification" 
-      component={CognitiveVerificationScreen}
-      options={{ headerTitle: 'Cognitive Verification', headerShown: false }}
     />
     <MainStack.Screen 
       name="LivenessVerification" 

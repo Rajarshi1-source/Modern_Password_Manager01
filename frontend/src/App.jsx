@@ -398,12 +398,6 @@ const DarkProtocolDashboard = lazy(() => import('./Components/security/DarkProto
 const PredictiveIntentDashboard = lazy(() => import('./Components/security/PredictiveIntentDashboard'));
 const PredictiveIntentSettings = lazy(() => import('./Components/security/PredictiveIntentSettings'));
 
-// Neuro-Feedback Password Training - EEG-based memory training
-const NeuroTrainingDashboard = lazy(() => import('./Components/neuro/NeuroTrainingDashboard'));
-
-// Cognitive Password Testing with Implicit Memory
-const CognitiveVerification = lazy(() => import('./Components/security/cognitive/CognitiveVerification'));
-
 // Deepfake-Resistant Biometric Liveness
 const LivenessVerification = lazy(() => import('./Components/security/liveness/LivenessVerification'));
 
@@ -2601,14 +2595,6 @@ function App() {
                 } />
                 <Route path="/settings/security/predictive-intent" element={
                   !isAuthenticated ? <Navigate to="/" /> : <PredictiveIntentSettings />
-                } />
-                {/* Neuro-Feedback Password Training - EEG-based memory training */}
-                <Route path="/neuro-training" element={
-                  !isAuthenticated ? <Navigate to="/" /> : <NeuroTrainingDashboard />
-                } />
-                {/* Cognitive Password Testing with Implicit Memory */}
-                <Route path="/cognitive-verification" element={
-                  !isAuthenticated ? <Navigate to="/" /> : <CognitiveVerification />
                 } />
                 {/* Deepfake-Resistant Biometric Liveness */}
                 <Route path="/liveness-verification" element={

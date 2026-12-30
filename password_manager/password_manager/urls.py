@@ -141,12 +141,9 @@ urlpatterns = [
     # Personality-Based Security Questions API routes
     path('api/personality/', include('personality_auth.urls')),
     
-    # Neuro-Feedback Password Training API routes
-    path('api/neuro-feedback/', include('neuro_feedback.urls')),
-    
-    # Cognitive Auth Password Testing API routes
-    path('api/cognitive/', include('cognitive_auth.urls')),
-    
+    # neuro_feedback and cognitive_auth are not mounted, here or in asgi.py: they need
+    # the plain vault password on the server. Both stay installed for their stored rows.
+
     # Biometric Liveness Verification API routes
     path('api/liveness/', include('biometric_liveness.urls')),
     
