@@ -103,7 +103,6 @@ Organized by feature/domain for maintainability.
 | `PasswordStrengthMeterML.css` | ML meter styles |
 | `SessionMonitor.jsx` | Active session monitoring |
 | `SessionMonitor.css` | Session monitor styles |
-| `BiometricReauth.jsx` | Re-authentication prompt |
 | `components/` | Sub-components for security features |
 | `services/` | Security-related services |
 | `api/` | Security API integration |
@@ -235,7 +234,6 @@ Reusable logic encapsulated in custom hooks.
 | `useSecureVault.js` | Secure vault operations with encryption |
 | `useSecureSession.js` | Secure session management |
 | `useBehavioralRecovery.js` | Behavioral recovery flow |
-| `useBiometricReauth.js` | Biometric re-authentication |
 | `useBreachWebSocket.js` | Real-time breach notifications |
 | `useKyber.js` | Kyber quantum-resistant crypto |
 

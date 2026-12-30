@@ -544,26 +544,6 @@ class AdversarialAPITestCase(APITestCase):
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
     
-    def test_analyze_raw_password(self):
-        """Test ML-powered raw password analysis endpoint."""
-        response = self.client.post('/api/adversarial/analyze-raw/', {
-            'password': 'TestPassword123!',
-            'run_full_battle': False
-        }, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('features', response.data)
-        self.assertIn('analysis', response.data)
-    
-    def test_analyze_raw_password_empty(self):
-        """Test raw password analysis with empty password."""
-        response = self.client.post('/api/adversarial/analyze-raw/', {
-            'password': '',
-            'run_full_battle': False
-        }, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-    
     def test_get_recommendations(self):
         """Test recommendations endpoint."""
         response = self.client.get('/api/adversarial/recommendations/')

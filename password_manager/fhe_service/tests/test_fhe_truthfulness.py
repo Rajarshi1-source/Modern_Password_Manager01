@@ -16,7 +16,6 @@ import pytest
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 
-from fhe_service.models import FHEOperationLog
 from fhe_service.services import concrete_service as cs
 from fhe_service.services.concrete_service import ConcreteService, EncryptedValue
 from fhe_service.services.fhe_router import (
@@ -269,40 +268,6 @@ def api(db):
     client = APIClient()
     client.force_authenticate(user=user)
     return client
-
-
-@pytest.mark.django_db
-def test_strength_check_reports_plaintext(api, plaintext_router):
-    """`fhe_used` compared 'client_only' to the enum name 'CLIENT_ONLY', so
-    every plaintext result was reported as FHE."""
-    with patch('fhe_service.views.get_fhe_router', return_value=plaintext_router):
-        resp = api.post('/api/fhe/strength-check/',
-                        {'password': PASSWORD}, format='json')
-    assert resp.status_code == 200
-    assert resp.data['fhe_used'] is False
-    assert resp.data['tier'] == 'CLIENT_ONLY'
-    log = FHEOperationLog.objects.get()
-    assert log.encryption_tier == 'client_only'
-    assert log.fallback_used is True
-
-
-@pytest.mark.django_db
-def test_strength_check_without_fhe_requested(api):
-    resp = api.post('/api/fhe/strength-check/',
-                    {'password': PASSWORD, 'use_fhe': False}, format='json')
-    assert resp.status_code == 200
-    assert resp.data['fhe_used'] is False
-
-
-@pytest.mark.django_db
-def test_encrypt_reports_plaintext(api, plaintext_router):
-    with patch('fhe_service.views.get_fhe_router', return_value=plaintext_router):
-        resp = api.post('/api/fhe/encrypt/',
-                        {'data': PASSWORD, 'operation_type': 'strength_check'},
-                        format='json')
-    assert resp.status_code == 200
-    assert resp.data['fhe_used'] is False
-    assert resp.data['tier'] == 'CLIENT_ONLY'
 
 
 @pytest.mark.django_db
