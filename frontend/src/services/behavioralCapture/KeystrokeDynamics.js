@@ -7,14 +7,24 @@
  * - Typing rhythm patterns
  * - Error correction behavior
  * - Shift/modifier key usage
+ *
+ * Timing and counts only: which letters were typed is never kept, and secret
+ * fields are skipped, so a password cannot be rebuilt from this data.
  */
+
+// "Show password" turns a password field into a text field, so remember it.
+const seenAsPassword = new WeakSet();
+
+function isSecretField(element) {
+  if (element?.type === 'password') seenAsPassword.add(element);
+  return seenAsPassword.has(element)
+    || /passw|one-time-code|cc-(number|csc)/i.test(
+      `${element?.autocomplete} ${element?.name} ${element?.id}`,
+    );
+}
 
 export class KeystrokeDynamics {
   constructor() {
-    this.keyEvents = [];
-    this.currentSequence = [];
-    this.maxSequenceLength = 1000; // Keep last 1000 key events
-    
     // Track key states
     this.keyDownTimes = new Map();
     this.lastKeyUp = null;
@@ -28,13 +38,6 @@ export class KeystrokeDynamics {
       shiftUsage: 0,
       capsLockUsage: 0,
       backspaceCount: 0,
-      
-      // N-gram timings
-      bigrams: new Map(),
-      trigrams: new Map(),
-      
-      // Key-specific timings
-      keyTimings: new Map(),
       
       // Session metadata
       startTime: null,
@@ -76,6 +79,8 @@ export class KeystrokeDynamics {
    * Handle keydown event
    */
   handleKeyDown = (event) => {
+    if (isSecretField(event.target)) return;
+
     const timestamp = performance.now();
     const key = event.key;
     
@@ -97,6 +102,12 @@ export class KeystrokeDynamics {
    * Handle keyup event
    */
   handleKeyUp = (event) => {
+    if (isSecretField(event.target)) {
+      // The next gap would span the time spent typing the secret.
+      this.lastKeyUp = null;
+      return;
+    }
+
     const timestamp = performance.now();
     const key = event.key;
     
@@ -107,12 +118,6 @@ export class KeystrokeDynamics {
       
       this.stats.pressDurations.push(pressDuration);
       
-      // Track per-key statistics
-      if (!this.stats.keyTimings.has(key)) {
-        this.stats.keyTimings.set(key, []);
-      }
-      this.stats.keyTimings.get(key).push(pressDuration);
-      
       this.keyDownTimes.delete(key);
     }
     
@@ -120,26 +125,10 @@ export class KeystrokeDynamics {
     if (this.lastKeyUp) {
       const flightTime = timestamp - this.lastKeyUp;
       this.stats.flightTimes.push(flightTime);
-      
-      // Track bigrams and trigrams
-      this._trackNgrams(key);
     }
     
     this.lastKeyUp = timestamp;
     this.stats.totalKeys++;
-    
-    // Add to sequence
-    this.currentSequence.push({
-      key,
-      timestamp,
-      pressDuration: timestamp - (this.keyDownTimes.get(key) || timestamp),
-      isModifier: ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(key)
-    });
-    
-    // Maintain sequence size
-    if (this.currentSequence.length > this.maxSequenceLength) {
-      this.currentSequence.shift();
-    }
   };
   
   /**
@@ -148,25 +137,6 @@ export class KeystrokeDynamics {
   handleKeyPress = (event) => {
     // Additional capture if needed
   };
-  
-  /**
-   * Track n-gram patterns
-   */
-  _trackNgrams(key) {
-    const recentKeys = this.currentSequence.slice(-3).map(e => e.key);
-    
-    if (recentKeys.length >= 2) {
-      const bigram = recentKeys.slice(-2).join('');
-      const count = this.stats.bigrams.get(bigram) || 0;
-      this.stats.bigrams.set(bigram, count + 1);
-    }
-    
-    if (recentKeys.length >= 3) {
-      const trigram = recentKeys.join('');
-      const count = this.stats.trigrams.get(trigram) || 0;
-      this.stats.trigrams.set(trigram, count + 1);
-    }
-  }
   
   /**
    * Calculate statistical features from collected data
@@ -224,32 +194,11 @@ export class KeystrokeDynamics {
       features.rhythm_variability = features.flight_time_cv;
     }
     
-    // N-gram diversity
-    features.bigram_diversity = this.stats.bigrams.size;
-    features.trigram_diversity = this.stats.trigrams.size;
-    
-    // Top bigrams/trigrams (most common patterns)
-    const topBigrams = this._getTopN(this.stats.bigrams, 5);
-    const topTrigrams = this._getTopN(this.stats.trigrams, 5);
-    
-    features.top_bigrams = topBigrams;
-    features.top_trigrams = topTrigrams;
-    
     // Pause patterns (gaps in typing)
     const pauseCounts = this._analyzePauses(this.stats.flightTimes);
     features.short_pauses = pauseCounts.short; // < 200ms
     features.medium_pauses = pauseCounts.medium; // 200-500ms
     features.long_pauses = pauseCounts.long; // > 500ms
-    
-    // Key-specific timing patterns
-    const commonKeys = ['e', 'a', 't', 'o', 'i', 'n', 's', 'r', 'h', 'l'];
-    commonKeys.forEach(key => {
-      if (this.stats.keyTimings.has(key)) {
-        const timings = this.stats.keyTimings.get(key);
-        features[`key_${key}_mean`] = this._mean(timings);
-        features[`key_${key}_std`] = this._std(timings);
-      }
-    });
     
     // Temporal patterns (time of day, etc.)
     const now = new Date();
@@ -280,9 +229,6 @@ export class KeystrokeDynamics {
       // Consistency metrics
       early_vs_late_consistency: this._earlyVsLateConsistency(),
       
-      // Sequence complexity
-      sequence_complexity: this._calculateSequenceComplexity(),
-      
       // Advanced timing features
       timing_skewness: this._skewness(this.stats.flightTimes),
       timing_kurtosis: this._kurtosis(this.stats.flightTimes),
@@ -309,8 +255,6 @@ export class KeystrokeDynamics {
    * Reset all captured data
    */
   reset() {
-    this.keyEvents = [];
-    this.currentSequence = [];
     this.keyDownTimes.clear();
     this.lastKeyUp = null;
     
@@ -322,9 +266,6 @@ export class KeystrokeDynamics {
       shiftUsage: 0,
       capsLockUsage: 0,
       backspaceCount: 0,
-      bigrams: new Map(),
-      trigrams: new Map(),
-      keyTimings: new Map(),
       startTime: Date.now(),
       lastActivity: Date.now()
     };
@@ -432,12 +373,6 @@ export class KeystrokeDynamics {
     return denominator === 0 ? 0 : numerator / denominator;
   }
   
-  _getTopN(map, n) {
-    const entries = Array.from(map.entries());
-    entries.sort((a, b) => b[1] - a[1]);
-    return entries.slice(0, n).map(([key, count]) => ({ pattern: key, count }));
-  }
-  
   _analyzePauses(flightTimes) {
     let short = 0, medium = 0, long = 0;
     
@@ -488,42 +423,20 @@ export class KeystrokeDynamics {
     return Math.abs(earlyMean - lateMean) / earlyMean;
   }
   
-  _calculateSequenceComplexity() {
-    // Measure of typing pattern complexity
-    if (this.currentSequence.length < 10) return 0;
-    
-    const transitions = new Set();
-    for (let i = 1; i < this.currentSequence.length; i++) {
-      const transition = `${this.currentSequence[i-1].key}->${this.currentSequence[i].key}`;
-      transitions.add(transition);
-    }
-    
-    return transitions.size / this.currentSequence.length;
-  }
-  
   _assessDataQuality() {
     // Assess quality of captured data (0-1)
     let quality = 0;
     
     // Sufficient samples
-    if (this.stats.totalKeys >= 50) quality += 0.3;
-    else quality += (this.stats.totalKeys / 50) * 0.3;
-    
-    // Variety of keys
-    const uniqueKeys = new Set(this.currentSequence.map(e => e.key)).size;
-    if (uniqueKeys >= 20) quality += 0.3;
-    else quality += (uniqueKeys / 20) * 0.3;
+    if (this.stats.totalKeys >= 50) quality += 0.6;
+    else quality += (this.stats.totalKeys / 50) * 0.6;
     
     // Time span (prefer longer sessions)
     if (this.stats.startTime) {
       const sessionMinutes = (this.stats.lastActivity - this.stats.startTime) / 60000;
-      if (sessionMinutes >= 5) quality += 0.2;
-      else quality += (sessionMinutes / 5) * 0.2;
+      if (sessionMinutes >= 5) quality += 0.4;
+      else quality += (sessionMinutes / 5) * 0.4;
     }
-    
-    // N-gram diversity
-    if (this.stats.bigrams.size >= 10) quality += 0.2;
-    else quality += (this.stats.bigrams.size / 10) * 0.2;
     
     return Math.min(quality, 1.0);
   }

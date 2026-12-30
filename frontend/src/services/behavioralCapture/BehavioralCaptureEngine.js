@@ -42,7 +42,6 @@ export class BehavioralCaptureEngine {
       autoStart: options.autoStart !== false,
       captureInterval: options.captureInterval || 300000, // 5 minutes
       minSamplesForProfile: options.minSamplesForProfile || 100,
-      enableLocalStorage: options.enableLocalStorage !== false,
       privacyMode: options.privacyMode || 'strict', // strict, balanced, permissive
       // Ambient ingest opts: if false the engine never POSTs observations.
       enableAmbientIngest: options.enableAmbientIngest !== false,
@@ -59,8 +58,11 @@ export class BehavioralCaptureEngine {
     this.profileBuildStarted = null;
     this.lastSnapshot = null;
     
-    // Storage key for local behavioral profile
-    this.storageKey = 'behavioral_profile_data';
+    // Older versions saved the profile here unencrypted, and it could hold
+    // pieces of typed passwords. The profile is now kept in memory only.
+    try {
+      localStorage.removeItem('behavioral_profile_data');
+    } catch { /* storage blocked: nothing could have been saved */ }
     
     // Auto-start if configured
     if (this.config.autoStart) {
@@ -100,11 +102,6 @@ export class BehavioralCaptureEngine {
     this.snapshotInterval = setInterval(() => {
       this.createSnapshot();
     }, this.config.captureInterval);
-    
-    // Load existing profile from local storage
-    if (this.config.enableLocalStorage) {
-      this.loadProfileFromStorage();
-    }
   }
   
   /**
@@ -138,12 +135,6 @@ export class BehavioralCaptureEngine {
     if (this.snapshotInterval) {
       clearInterval(this.snapshotInterval);
       this.snapshotInterval = null;
-    }
-    
-    // Save final snapshot
-    if (this.config.enableLocalStorage) {
-      this.createSnapshot();
-      this.saveProfileToStorage();
     }
   }
   
@@ -350,57 +341,6 @@ export class BehavioralCaptureEngine {
   }
   
   /**
-   * Save profile to local storage (encrypted)
-   */
-  async saveProfileToStorage() {
-    if (!this.config.enableLocalStorage) return;
-    
-    try {
-      const profileData = {
-        samples: this.samples,
-        profileBuildStarted: this.profileBuildStarted,
-        lastSnapshot: this.lastSnapshot,
-        version: '1.0.0'
-      };
-      
-      // In production, encrypt this data before storing
-      const encrypted = JSON.stringify(profileData); // TODO: Add encryption
-      
-      localStorage.setItem(this.storageKey, encrypted);
-      console.log('Behavioral profile saved to local storage');
-    } catch (error) {
-      console.error('Error saving profile to storage:', error);
-    }
-  }
-  
-  /**
-   * Load profile from local storage
-   */
-  async loadProfileFromStorage() {
-    if (!this.config.enableLocalStorage) return;
-    
-    try {
-      const encrypted = localStorage.getItem(this.storageKey);
-      if (!encrypted) return;
-      
-      // TODO: Add decryption
-      const profileData = JSON.parse(encrypted);
-      
-      if (profileData.samples) {
-        this.samples = profileData.samples;
-        this.profileBuildStarted = profileData.profileBuildStarted;
-        this.lastSnapshot = profileData.lastSnapshot;
-        
-        console.log(`Loaded ${this.samples.length} behavioral samples from storage`);
-      }
-    } catch (error) {
-      console.error('Error loading profile from storage:', error);
-      // Clear corrupted data
-      localStorage.removeItem(this.storageKey);
-    }
-  }
-  
-  /**
    * Clear all captured data
    */
   clearProfile() {
@@ -422,11 +362,6 @@ export class BehavioralCaptureEngine {
     this.connection.reset();
     this.webBluetooth.reset();
     this.lastAmbientResult = null;
-    
-    // Clear storage
-    if (this.config.enableLocalStorage) {
-      localStorage.removeItem(this.storageKey);
-    }
     
     console.log('Behavioral profile cleared');
   }
