@@ -129,6 +129,8 @@ export const BehavioralProvider = ({ children }) => {
       }
     } else {
       stopCapture();
+      // The next account in this tab must not start with this one's profile.
+      behavioralCaptureEngine.clearProfile();
       performedRef.current = false;
     }
 

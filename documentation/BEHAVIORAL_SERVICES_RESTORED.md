@@ -204,7 +204,7 @@ After using the app for a few minutes:
 ```javascript
 // In browser console
 localStorage.getItem('behavioral_profile_data')
-// Should show encrypted data
+// Should be null: the profile is kept in memory only
 ```
 
 ---
@@ -319,7 +319,7 @@ After logging in and using the app:
 ```javascript
 // In browser DevTools console
 localStorage.getItem('behavioral_profile_data')
-// Should show encrypted JSON data (not mock!)
+// Should be null: the profile is kept in memory only
 ```
 
 ---
@@ -414,7 +414,7 @@ localStorage.getItem('behavioral_profile_data')
 ```javascript
 // In browser console (after 5+ minutes of usage):
 localStorage.getItem('behavioral_profile_data')
-// Should show encrypted JSON data
+// Should be null: the profile is kept in memory only
 ```
 
 ### Check Profile Statistics:
