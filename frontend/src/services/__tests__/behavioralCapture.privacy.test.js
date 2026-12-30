@@ -77,6 +77,25 @@ describe('KeystrokeDynamics', () => {
     expect(recorder.stats.pressDurations).toEqual([]);
   });
 
+  it('keeps each recorded field separate', () => {
+    const username = field({ type: 'text', name: 'username' });
+    const url = field({ type: 'url', name: 'url' });
+    const send = (element, event) => element.dispatchEvent(
+      new KeyboardEvent(event, { key: 'Tab', code: 'Tab', bubbles: true }),
+    );
+    send(username, 'keydown');
+    send(url, 'keyup');
+    expect(recorder.stats.totalKeys).toBe(0);
+
+    type(username, 'a');
+    type(url, 'b');
+    expect(recorder.stats.totalKeys).toBe(2);
+    expect(recorder.stats.flightTimes).toEqual([]);
+
+    type(url, 'c');
+    expect(recorder.stats.flightTimes).toHaveLength(1);
+  });
+
   it('pairs a capital letter when Shift is released first', () => {
     const username = field({ type: 'text', name: 'username' });
     const send = (event, key) => username.dispatchEvent(
