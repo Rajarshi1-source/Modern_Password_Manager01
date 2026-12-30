@@ -25,7 +25,6 @@ export class KeystrokeDynamics {
     // Track key states
     this.keyDownTimes = new Map();
     this.lastKeyUp = null;
-    this.currentField = null;
     
     // Statistics accumulators
     this.stats = {
@@ -56,6 +55,7 @@ export class KeystrokeDynamics {
     document.addEventListener('keydown', this.handleKeyDown);
     document.addEventListener('keyup', this.handleKeyUp);
     document.addEventListener('keypress', this.handleKeyPress);
+    document.addEventListener('focusin', this.handleFocusIn);
     
     this.isAttached = true;
     console.log('KeystrokeDynamics: Attached event listeners');
@@ -68,6 +68,7 @@ export class KeystrokeDynamics {
     document.removeEventListener('keydown', this.handleKeyDown);
     document.removeEventListener('keyup', this.handleKeyUp);
     document.removeEventListener('keypress', this.handleKeyPress);
+    document.removeEventListener('focusin', this.handleFocusIn);
     
     this.isAttached = false;
     console.log('KeystrokeDynamics: Detached event listeners');
@@ -77,7 +78,7 @@ export class KeystrokeDynamics {
    * Handle keydown event
    */
   handleKeyDown = (event) => {
-    if (!this._enterField(event.target)) return;
+    if (!isRecorded(event.target)) return;
 
     const timestamp = performance.now();
     const key = event.key;
@@ -100,7 +101,7 @@ export class KeystrokeDynamics {
    * Handle keyup event
    */
   handleKeyUp = (event) => {
-    if (!this._enterField(event.target)) return;
+    if (!isRecorded(event.target)) return;
 
     const timestamp = performance.now();
     const key = event.code || event.key;
@@ -123,17 +124,13 @@ export class KeystrokeDynamics {
   };
   
   /**
-   * Note the field being typed in, and say whether to record it. Unfinished
-   * timings are dropped when it changes, so none spans two fields.
+   * Drop unfinished timings when focus moves, so none spans two fields. The
+   * field itself is never kept: its value would come with it.
    */
-  _enterField(field) {
-    if (field !== this.currentField) {
-      this.keyDownTimes.clear();
-      this.lastKeyUp = null;
-      this.currentField = field;
-    }
-    return isRecorded(field);
-  }
+  handleFocusIn = () => {
+    this.keyDownTimes.clear();
+    this.lastKeyUp = null;
+  };
   
   /**
    * Handle keypress event
@@ -261,7 +258,6 @@ export class KeystrokeDynamics {
   reset() {
     this.keyDownTimes.clear();
     this.lastKeyUp = null;
-    this.currentField = null;
     
     this.stats = {
       totalKeys: 0,
