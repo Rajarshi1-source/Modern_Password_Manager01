@@ -27,3 +27,13 @@ regexTarget = "line"
 regexes = [
   '''new_auth_hash='bm90LTMyLWJ5dGVz'\)''',
 ]
+
+[[allowlists]]
+description = "Made-up link token in a test, commit e2464f2 (the test now builds it)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)services/__tests__/sentryPrivacyTraces\.test\.js$''']
+regexTarget = "line"
+regexes = [
+  '''const TOKEN = 'd3x9fa-0123456789abcdef0123456789abcdef';''',
+]
