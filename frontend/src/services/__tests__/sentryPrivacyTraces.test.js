@@ -3,7 +3,8 @@ import * as Sentry from '@sentry/react';
 import { afterEach, expect, it } from 'vitest';
 import { cleanSpan, cleanTransaction, isPrivateUrl } from '../sentryPrivacy';
 
-const TOKEN = 'd3x9fa-0123456789abcdef0123456789abcdef';
+// The length of a Django reset token, in the worst case: letters only.
+const TOKEN = `abcdef-${'abcdefab'.repeat(4)}`;
 
 afterEach(() => Sentry.close());
 

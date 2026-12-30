@@ -28,7 +28,8 @@ const withoutOrigin = (url) => url.replace(/^https?:\/\/[^/?#]*/, '');
 
 /**
  * '/reset-password/MQ/d3x-9f' keeps only '/reset-password': other parts become a star,
- * because links carry tokens in the path, the query or the fragment.
+ * because links carry tokens in the path, the query or the fragment. The length limit
+ * catches a token of letters only: reset tokens have 39 characters, the others 43.
  */
 export const cleanPath = (url) => withoutOrigin(url).replace(/[?#].*$/s, '')
   .split('/').map((part) => (/^[a-z_-]{0,30}$/.test(part) ? part : '*')).join('/');
