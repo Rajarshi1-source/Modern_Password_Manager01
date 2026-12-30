@@ -5,7 +5,7 @@ djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 celery==5.6.3
 redis==7.0.1
-scrapy>=2.15.0
+scrapy>=2.20.0  # CVE-2017-14158: memory exhaustion from large downloads; fixed in 2.20.0
 selenium>=4.39.0
 PyJWT==2.15.1
 requests==2.33.0
