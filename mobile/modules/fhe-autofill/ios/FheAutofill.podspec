@@ -10,7 +10,7 @@ Pod::Spec.new do |s|
   s.license        = package['license'] || 'MIT'
   s.author         = package['author']
   s.homepage       = 'https://example.com/password-manager'
-  s.platforms      = { :ios => '15.0' }
+  s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.9'
   s.source         = { git: '' }
   s.static_framework = true
