@@ -8,19 +8,29 @@ import reportWebVitals from './reportWebVitals'
 import { BrowserRouter } from 'react-router-dom'
 import { ThemeProvider } from 'styled-components'
 import { AuthProvider } from './hooks/useAuth.jsx' // JWT Authentication Provider
-import { cleanBreadcrumb, cleanErrorEvent } from './services/sentryPrivacy'
+import { cleanBreadcrumb, cleanErrorEvent, cleanSpan, cleanTransaction, isPrivateUrl } from './services/sentryPrivacy'
 
 if (import.meta.env.VITE_SENTRY_DSN) {
   Sentry.init({
     dsn: import.meta.env.VITE_SENTRY_DSN,
     integrations: [
       Sentry.browserTracingIntegration(),
-      // Replay records the navigation timing entry, whose URL still has the
-      // fragment after it leaves the address bar, so a guardian link gets none.
-      ...(linkToken() ? [] : [Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true })]),
+      // Replay records the page address and the navigation timing entry, whose URL
+      // still has the fragment after it leaves the address bar, so a page opened from
+      // a link with a token gets none.
+      ...(linkToken() || [window.location.href, document.referrer].some(isPrivateUrl) ? [] : [
+        Sentry.replayIntegration({
+          maskAllText: true,
+          maskAttributes: ['title', 'placeholder', 'aria-label'], // labels name vault items
+          blockAllMedia: true,
+          beforeAddRecordingEvent: () => null, // request URLs, console lines and click labels
+        }),
+      ]),
     ],
     beforeBreadcrumb: cleanBreadcrumb,
     beforeSend: cleanErrorEvent,
+    beforeSendTransaction: cleanTransaction,
+    beforeSendSpan: cleanSpan,
     tracesSampleRate: parseFloat(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE || '0.1'),
     replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 1.0,
