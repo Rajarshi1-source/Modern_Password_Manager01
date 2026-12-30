@@ -10,6 +10,14 @@
 
 export class SemanticBehaviors {
   constructor() {
+    this.reset();
+    this.isAttached = false;
+  }
+  
+  /**
+   * Reset all captured data
+   */
+  reset() {
     this.passwordCreations = [];
     this.vaultOrganizations = [];
     this.searchBehaviors = [];
@@ -67,8 +75,6 @@ export class SemanticBehaviors {
       startTime: null,
       lastActivity: null
     };
-    
-    this.isAttached = false;
   }
   
   /**
