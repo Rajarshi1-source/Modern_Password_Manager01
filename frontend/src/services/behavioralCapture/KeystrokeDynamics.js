@@ -25,6 +25,7 @@ export class KeystrokeDynamics {
     // Track key states
     this.keyDownTimes = new Map();
     this.lastKeyUp = null;
+    this.currentField = null;
     
     // Statistics accumulators
     this.stats = {
@@ -76,10 +77,7 @@ export class KeystrokeDynamics {
    * Handle keydown event
    */
   handleKeyDown = (event) => {
-    if (!isRecorded(event.target)) {
-      this._forgetOpenKeys();
-      return;
-    }
+    if (!this._enterField(event.target)) return;
 
     const timestamp = performance.now();
     const key = event.key;
@@ -102,10 +100,7 @@ export class KeystrokeDynamics {
    * Handle keyup event
    */
   handleKeyUp = (event) => {
-    if (!isRecorded(event.target)) {
-      this._forgetOpenKeys();
-      return;
-    }
+    if (!this._enterField(event.target)) return;
 
     const timestamp = performance.now();
     const key = event.code || event.key;
@@ -128,11 +123,16 @@ export class KeystrokeDynamics {
   };
   
   /**
-   * Drop unfinished timings, or the next one would span the skipped field
+   * Note the field being typed in, and say whether to record it. Unfinished
+   * timings are dropped when it changes, so none spans two fields.
    */
-  _forgetOpenKeys() {
-    this.keyDownTimes.clear();
-    this.lastKeyUp = null;
+  _enterField(field) {
+    if (field !== this.currentField) {
+      this.keyDownTimes.clear();
+      this.lastKeyUp = null;
+      this.currentField = field;
+    }
+    return isRecorded(field);
   }
   
   /**
@@ -261,6 +261,7 @@ export class KeystrokeDynamics {
   reset() {
     this.keyDownTimes.clear();
     this.lastKeyUp = null;
+    this.currentField = null;
     
     this.stats = {
       totalKeys: 0,
