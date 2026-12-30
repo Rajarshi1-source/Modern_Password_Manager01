@@ -28,12 +28,11 @@ def security_root(request, format=None):
         'score': reverse('security-score', request=request, format=format),
         'devices': reverse('security-devices', request=request, format=format),
         'social-accounts': reverse('security-social-accounts-list', request=request, format=format),
-        'dark-web': reverse('security-dark-web-list', request=request, format=format),
+        'dark-web': reverse('security-dark-web-get-breaches', request=request, format=format),
         'health-check': reverse('security-health-check', request=request, format=format),
         'audit-log': reverse('security-audit-log', request=request, format=format),
         'quantum': reverse('quantum-generate-password', request=request, format=format),
         'genetic': reverse('genetic-generate-password', request=request, format=format),
-        'chemical': reverse('chemical-encode', request=request, format=format),
         'adaptive': reverse('adaptive-config', request=request, format=format),
         'storm-chase': reverse('storm-list', request=request, format=format),
     })
@@ -129,35 +128,12 @@ urlpatterns = [
     path('genetic/preferences/', genetic_password_views.update_preferences, name='genetic-preferences'),
     
     # ==========================================================================
-    # Chemical Password Storage endpoints
+    # Chemical Password Storage: only opening a capsule that already exists
     # ==========================================================================
-    
-    # DNA Encoding
-    path('chemical/encode/', chemical_storage_views.encode_password_to_dna, name='chemical-encode'),
-    path('chemical/decode/', chemical_storage_views.decode_dna_to_password, name='chemical-decode'),
-    
-    # Time-Lock Capsules
-    path('chemical/time-lock/', chemical_storage_views.create_time_lock, name='chemical-time-lock'),
+    # The rest is not mounted: it took plain vault passwords. These two stay
+    # because nothing else returns what such a capsule holds.
     path('chemical/capsule-status/<uuid:capsule_id>/', chemical_storage_views.get_capsule_status, name='chemical-capsule-status'),
     path('chemical/unlock-capsule/<uuid:capsule_id>/', chemical_storage_views.unlock_capsule, name='chemical-unlock-capsule'),
-    
-    # Lab Synthesis
-    path('chemical/synthesis-order/', chemical_storage_views.order_synthesis, name='chemical-synthesis-order'),
-    path('chemical/synthesis-status/<str:order_id>/', chemical_storage_views.check_synthesis_status, name='chemical-synthesis-status'),
-    path('chemical/sequencing-request/', chemical_storage_views.request_sequencing, name='chemical-sequencing-request'),
-    
-    # Certificates
-    path('chemical/certificates/', chemical_storage_views.list_certificates, name='chemical-certificates'),
-    path('chemical/certificate/<uuid:certificate_id>/', chemical_storage_views.get_certificate, name='chemical-certificate'),
-    
-    # Subscription
-    path('chemical/subscription/', chemical_storage_views.get_subscription, name='chemical-subscription'),
-    
-    # Full Workflow
-    path('chemical/store/', chemical_storage_views.store_password_chemically, name='chemical-store'),
-    
-    # Provider Info
-    path('chemical/providers/', chemical_storage_views.list_lab_providers, name='chemical-providers'),
     
     # ==========================================================================
     # Adaptive Password Evolution endpoints

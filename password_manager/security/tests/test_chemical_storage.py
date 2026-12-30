@@ -449,81 +449,50 @@ class ChemicalStorageServiceTest(TestCase):
 # API View Tests
 # =============================================================================
 
-class ChemicalStorageAPITest(APITestCase):
-    """Test Chemical Storage REST API endpoints."""
-    
+class SwitchedOffFeaturesTest(APITestCase):
+    """neuro_feedback, cognitive_auth and most of chemical storage needed the plain vault password."""
+
     def setUp(self):
-        self.user = User.objects.create_user(
-            username='testuser',
-            email='test@example.com',
-            password='testpass123'
-        )
-        self.client = APIClient()
+        self.user = User.objects.create_user(username='u', email='u@example.com', password='testpass123')
         self.client.force_authenticate(user=self.user)
-    
-    def test_encode_endpoint(self):
-        """Test password encoding API."""
-        response = self.client.post('/api/security/chemical/encode/', {
-            'password': 'APIEncode123!',
-            'use_error_correction': True,
-        })
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data['success'])
-        self.assertIn('dna_sequence', response.data)
-        self.assertIn('sequence', response.data['dna_sequence'])
-    
-    def test_time_lock_creation(self):
-        """Test time-lock creation API."""
-        response = self.client.post('/api/security/chemical/time-lock/', {
-            'password': 'TimeLockAPI123!',
-            'delay_hours': 1,
-            'mode': 'server',
-        })
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data['success'])
-        self.assertIn('capsule_id', response.data)
-        self.assertIn('unlock_at', response.data)
-    
-    def test_subscription_endpoint(self):
-        """Test subscription status API."""
-        response = self.client.get('/api/security/chemical/subscription/')
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data['success'])
-        self.assertIn('subscription', response.data)
-        self.assertIn('tier', response.data['subscription'])
-    
-    def test_providers_endpoint(self):
-        """Test lab providers listing API."""
-        response = self.client.get('/api/security/chemical/providers/')
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data['success'])
-        self.assertIn('providers', response.data)
-    
-    def test_full_workflow_api(self):
-        """Test full storage workflow API."""
-        response = self.client.post('/api/security/chemical/store/', {
-            'password': 'FullWorkflow123!',
-            'enable_time_lock': True,
-            'time_lock_hours': 24,
-            'order_synthesis': False,
-        })
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data['success'])
-    
-    def test_unauthenticated_rejected(self):
-        """Test endpoints require authentication."""
-        client = APIClient()  # No authentication
 
-        response = client.post('/api/security/chemical/encode/', {
-            'password': 'test',
-        })
+    def test_endpoints_that_took_a_password_are_gone(self):
+        for path in (
+            'security/chemical/encode/', 'security/chemical/decode/', 'security/chemical/time-lock/',
+            'security/chemical/store/', 'security/chemical/synthesis-order/',
+            'cognitive/challenge/start/', 'cognitive/calibrate/', 'neuro-feedback/programs/',
+        ):
+            with self.subTest(path):
+                response = self.client.post(f'/api/{path}', {'password': 'Secret123!'})
+                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+    def test_websockets_are_gone(self):
+        from password_manager.asgi import websocket_urlpatterns
+        for path in ('ws/cognitive/0a-1b/', 'ws/neuro-training/0a-1b/'):
+            self.assertFalse([p for p in websocket_urlpatterns if p.pattern.match(path)], path)
+
+    def test_security_index_answers_and_links_only_to_real_pages(self):
+        response = self.client.get('/api/security/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn('chemical', response.data)
+        self.assertTrue(response.data['dark-web'].endswith('/api/security/dark-web/get_breaches/'))
+        self.assertEqual(self.client.get(response.data['dark-web']).status_code, status.HTTP_200_OK)
+
+    def test_an_existing_capsule_still_gives_its_password_back(self):
+        from cryptography.fernet import Fernet
+        from security.models import TimeLockCapsule
+        from security.services.time_lock_service import TimeLockService
+
+        with patch.dict('os.environ', {'TIMELOCK_MASTER_KEY': Fernet.generate_key().decode()}):
+            lock = TimeLockService().create_time_lock(b'Kept-Passw0rd!', 3600)
+            capsule = TimeLockCapsule.objects.create(
+                owner=self.user, title='t', mode='server', delay_seconds=3600,
+                encrypted_data=lock.encrypted_data, encryption_key_encrypted=lock.encryption_key_encrypted,
+                unlock_at=django_timezone.now() - timedelta(seconds=1),
+            )
+            response = self.client.post(f'/api/security/chemical/unlock-capsule/{capsule.id}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['password'], 'Kept-Passw0rd!')
 
 
 # =============================================================================

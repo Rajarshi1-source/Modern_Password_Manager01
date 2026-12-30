@@ -2433,9 +2433,6 @@ PREDICTIVE_INTENT = {
 # EEG-based password memory training with real-time neurofeedback
 
 NEURO_FEEDBACK = {
-    # Feature toggle
-    'ENABLED': os.environ.get('NEURO_FEEDBACK_ENABLED', 'False').lower() == 'true',
-    
     # Supported EEG devices
     'SUPPORTED_DEVICES': ['muse', 'muse_2', 'muse_s', 'neurosky', 'openbci', 'emotiv'],
     
@@ -2475,9 +2472,6 @@ NEURO_FEEDBACK = {
 # Distinguishes password creators from attackers via reaction time patterns
 
 COGNITIVE_AUTH = {
-    # Feature toggle
-    'ENABLED': os.environ.get('COGNITIVE_AUTH_ENABLED', 'False').lower() == 'true',
-    
     # Challenge types to include in verification sessions
     'CHALLENGE_TYPES': ['scrambled', 'stroop', 'priming', 'partial'],
     
