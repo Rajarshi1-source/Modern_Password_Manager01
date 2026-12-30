@@ -141,6 +141,41 @@ describe('KeystrokeDynamics', () => {
     expect(recorder.keyDownTimes.size).toBe(0);
   });
 
+  it('reports zeros, not negative numbers, when nothing was recorded', async () => {
+    type(field({ type: 'password' }), SECRET);
+    const expected = {
+      total_samples: 0,
+      session_duration_seconds: 0,
+      typing_speed_cps: 0,
+      typing_speed_wpm: 0,
+      data_quality_score: 0,
+    };
+    expect(await recorder.getFeatures()).toMatchObject(expected);
+
+    recorder.reset();
+    recorder.stats.startTime += 1000; // attached again a second later
+    expect(await recorder.getFeatures()).toMatchObject(expected);
+  });
+
+  it('reports no negative time when capture restarts after typing', async () => {
+    type(field({ type: 'text', name: 'username' }), 'abc');
+    recorder.stats.startTime = recorder.stats.lastActivity + 1000;
+    const features = await recorder.getFeatures();
+
+    expect(features.session_duration_seconds).toBe(0);
+    expect(features.typing_speed_wpm).toBe(0);
+    expect(features.data_quality_score).toBeCloseTo(0.036);
+  });
+
+  it('works out the typing speed', async () => {
+    type(field({ type: 'text', name: 'username' }), 'abcdefghij');
+    recorder.stats.startTime = recorder.stats.lastActivity - 60000;
+    const features = await recorder.getFeatures();
+
+    expect(features.typing_speed_wpm).toBeCloseTo(2);
+    expect(features.session_duration_seconds).toBe(60);
+  });
+
   it('keeps timings but no letters from an ordinary field', async () => {
     const username = field({ type: 'text', name: 'username' });
     for (let i = 0; i < 6; i += 1) type(username, SECRET);

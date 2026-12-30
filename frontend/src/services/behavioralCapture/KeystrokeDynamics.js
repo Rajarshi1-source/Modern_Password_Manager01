@@ -140,6 +140,15 @@ export class KeystrokeDynamics {
   };
   
   /**
+   * Time spent typing. Zero when no key was recorded, or none since capture
+   * restarted: lastActivity is then unset or older than startTime.
+   */
+  _elapsedMs() {
+    const { totalKeys, startTime, lastActivity } = this.stats;
+    return totalKeys > 0 ? Math.max(0, lastActivity - startTime) : 0;
+  }
+  
+  /**
    * Calculate statistical features from collected data
    */
   _calculateStatistics() {
@@ -167,11 +176,9 @@ export class KeystrokeDynamics {
     }
     
     // Typing speed
-    if (this.stats.startTime) {
-      const elapsedSeconds = (this.stats.lastActivity - this.stats.startTime) / 1000;
-      features.typing_speed_cps = this.stats.totalKeys / elapsedSeconds; // Characters per second
-      features.typing_speed_wpm = (this.stats.totalKeys / 5) / (elapsedSeconds / 60); // Words per minute
-    }
+    const elapsedSeconds = this._elapsedMs() / 1000;
+    features.typing_speed_cps = elapsedSeconds > 0 ? this.stats.totalKeys / elapsedSeconds : 0; // Characters per second
+    features.typing_speed_wpm = features.typing_speed_cps * 12; // Words per minute, at 5 characters a word
     
     // Error rates
     features.error_rate = this.stats.totalKeys > 0 
@@ -245,7 +252,7 @@ export class KeystrokeDynamics {
       
       // Metadata
       total_samples: this.stats.totalKeys,
-      session_duration_seconds: (this.stats.lastActivity - this.stats.startTime) / 1000,
+      session_duration_seconds: this._elapsedMs() / 1000,
       data_quality_score: this._assessDataQuality()
     };
     
@@ -433,11 +440,9 @@ export class KeystrokeDynamics {
     else quality += (this.stats.totalKeys / 50) * 0.6;
     
     // Time span (prefer longer sessions)
-    if (this.stats.startTime) {
-      const sessionMinutes = (this.stats.lastActivity - this.stats.startTime) / 60000;
-      if (sessionMinutes >= 5) quality += 0.4;
-      else quality += (sessionMinutes / 5) * 0.4;
-    }
+    const sessionMinutes = this._elapsedMs() / 60000;
+    if (sessionMinutes >= 5) quality += 0.4;
+    else quality += (sessionMinutes / 5) * 0.4;
     
     return Math.min(quality, 1.0);
   }
