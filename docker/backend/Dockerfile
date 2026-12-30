@@ -15,12 +15,12 @@ ARG LIBOQSPY_COMMIT=62385cd99ababa2a4875257232c68dccda256e3b
 
 # uv installs the Python requirements (see the deps-builder stage). Pinned by
 # digest: this binary decides what goes into the image.
-FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # -----------------------------------------------------------------------------
 # Stage 1: Crypto Builder - Compile liboqs and Python crypto libraries
 # -----------------------------------------------------------------------------
-FROM python:3.12-slim-bookworm AS crypto-builder
+FROM python:3.15-slim-bookworm AS crypto-builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -168,7 +168,7 @@ RUN rm -rf liboqs-python
 # -----------------------------------------------------------------------------
 # Stage 2: Dependencies Builder - Install Python dependencies
 # -----------------------------------------------------------------------------
-FROM python:3.12-slim-bookworm AS deps-builder
+FROM python:3.15-slim-bookworm AS deps-builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -286,7 +286,7 @@ allow_patterns=['config.json', 'model.safetensors', 'tokenizer.json', 'tokenizer
 # -----------------------------------------------------------------------------
 # Stage 3: Production - Final optimized image
 # -----------------------------------------------------------------------------
-FROM python:3.12-slim-bookworm AS production
+FROM python:3.15-slim-bookworm AS production
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
