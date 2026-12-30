@@ -32,7 +32,7 @@
     "ws": "^8.23.0",
     "mocha": {
       "glob": "^14.0.6",
-      "minimatch": "^11.0.8",
+      "minimatch": "^11.0.25",
       "serialize-javascript": "^7.1.3"
     }
   }
