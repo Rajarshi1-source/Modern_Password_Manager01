@@ -176,6 +176,11 @@ jobs:
           VITE_FHE_ENABLED: ${{ secrets.VITE_FHE_ENABLED || 'true' }}
         run: npm run build
       
+      # Uses the Chrome that GitHub's runners ship with.
+      - name: Check that the built app starts
+        working-directory: ./frontend
+        run: node scripts/check-build.mjs
+      
       - name: Check bundle size
         working-directory: ./frontend
         run: |

@@ -1,8 +1,26 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { createHash } from 'crypto'
+import { readFileSync, writeFileSync } from 'fs'
 import { resolve } from 'path'
 import wasm from 'vite-plugin-wasm'
 import topLevelAwait from 'vite-plugin-top-level-await'
+
+// Lets the browser refuse a changed script or stylesheet named in index.html. It reads
+// the written files because other plugins still edit the chunks late in the build.
+// Chunks loaded later are not covered.
+const subresourceIntegrity = () => ({
+  name: 'subresource-integrity',
+  apply: 'build',
+  writeBundle({ dir }) {
+    const page = resolve(dir, 'index.html')
+    const html = readFileSync(page, 'utf8').replace(/(?:src|href)="\/(assets\/[^"]+\.(?:js|css))"/g, (attribute, file) => {
+      const hash = createHash('sha384').update(readFileSync(resolve(dir, file))).digest('base64')
+      return `${attribute} integrity="sha384-${hash}"`
+    })
+    writeFileSync(page, html)
+  },
+})
 
 export default defineConfig({
   plugins: [
@@ -11,7 +29,8 @@ export default defineConfig({
       fastRefresh: true,
     }),
     wasm(),
-    topLevelAwait()
+    topLevelAwait(),
+    subresourceIntegrity(),
   ],
 
   // Development server + proxy to Django
@@ -108,10 +127,9 @@ export default defineConfig({
   build: {
     target: 'es2020',
     outDir: 'dist',
-    // 'hidden' generates source maps without adding the //# sourceMappingURL
-    // comment to the bundles — users never see (or download) the maps, but
-    // they can be uploaded to Sentry / error-tracking for readable stack traces.
-    sourcemap: 'hidden',
+    // 'hidden' only leaves out the comment that points to a map: the .map files were
+    // still in dist/ for anyone to download, and nothing uploaded them anywhere.
+    sourcemap: false,
     chunkSizeWarningLimit: 1500,
 
     // these two options MUST live inside `build`, not at the root level
@@ -141,7 +159,8 @@ export default defineConfig({
         warn(warning); // keep all other warnings
       },
 
-      external: ['fs', 'path', 'crypto'],
+      // No `external`: it leaves a bare `import "crypto"` that no browser can load,
+      // so the app never starts. Vite swaps Node modules for an empty stub instead.
 
       output: {
         manualChunks(id) {
@@ -259,6 +278,12 @@ export default defineConfig({
       'argon2-browser': 'argon2-browser/dist/argon2-bundled.min.js',
     },
     extensions: ['.js', '.jsx', '.ts', '.tsx', '.json'],
+  },
+
+  // Removes these calls when minifying, so only from builds. console.error and
+  // console.warn stay: errorTracker reports errors through console.error.
+  esbuild: {
+    pure: ['console.log', 'console.info', 'console.debug'],
   },
 
   // Expose `globalThis` as `global` for CJS shims
