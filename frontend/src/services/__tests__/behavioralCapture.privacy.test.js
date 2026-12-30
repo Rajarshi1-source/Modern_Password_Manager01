@@ -35,10 +35,13 @@ afterEach(() => {
 
 describe('KeystrokeDynamics', () => {
   it.each([
-    ['a password field', { type: 'password' }],
+    ['a password field', { type: 'password', name: 'password' }],
+    ['a password field with an ordinary name', { type: 'password', name: 'username' }],
     ['a revealed password field', { type: 'text', name: 'password' }],
-    ['a one-time code', { type: 'text', autocomplete: 'one-time-code' }],
-    ['a card security code', { type: 'text', autocomplete: 'cc-csc' }],
+    ['a card number revealed before typing', { type: 'text', name: 'cardNumber' }],
+    ['a security code revealed before typing', { type: 'text', name: 'cvv' }],
+    ['a recovery key', { type: 'text', id: 'recovery-key' }],
+    ['a field with no name, such as a two-factor code', { type: 'text' }],
   ])('records nothing from %s', (_, attributes) => {
     type(field(attributes), SECRET);
 
@@ -47,28 +50,48 @@ describe('KeystrokeDynamics', () => {
     expect(recorder.stats.flightTimes).toEqual([]);
   });
 
-  it('keeps ignoring a password field after "show password"', () => {
-    const input = field({ type: 'password' });
-    type(input, 'a');
-    input.type = 'text';
-    type(input, SECRET);
-
-    expect(recorder.stats.totalKeys).toBe(0);
-  });
-
   it('does not measure the time spent in a password field', () => {
-    const notes = field({ type: 'text' });
-    type(notes, 'a');
+    const username = field({ type: 'text', name: 'username' });
+    type(username, 'a');
     type(field({ type: 'password' }), SECRET);
-    type(notes, 'b');
+    type(username, 'b');
 
     expect(recorder.stats.totalKeys).toBe(2);
     expect(recorder.stats.flightTimes).toEqual([]);
   });
 
+  it('records no Tab press that starts in one field and ends in another', () => {
+    const username = field({ type: 'text', name: 'username' });
+    const password = field({ type: 'password' });
+    const send = (element, event) => element.dispatchEvent(
+      new KeyboardEvent(event, { key: 'Tab', code: 'Tab', bubbles: true }),
+    );
+    send(username, 'keydown');
+    send(password, 'keyup');
+    expect(recorder.keyDownTimes.size).toBe(0);
+
+    type(password, SECRET);
+    send(password, 'keydown');
+    send(username, 'keyup');
+    expect(recorder.stats.totalKeys).toBe(0);
+    expect(recorder.stats.pressDurations).toEqual([]);
+  });
+
+  it('pairs a capital letter when Shift is released first', () => {
+    const username = field({ type: 'text', name: 'username' });
+    const send = (event, key) => username.dispatchEvent(
+      new KeyboardEvent(event, { key, code: 'KeyA', bubbles: true }),
+    );
+    send('keydown', 'A');
+    send('keyup', 'a');
+
+    expect(recorder.stats.pressDurations).toHaveLength(1);
+    expect(recorder.keyDownTimes.size).toBe(0);
+  });
+
   it('keeps timings but no letters from an ordinary field', async () => {
-    const notes = field({ type: 'text' });
-    for (let i = 0; i < 6; i += 1) type(notes, SECRET);
+    const username = field({ type: 'text', name: 'username' });
+    for (let i = 0; i < 6; i += 1) type(username, SECRET);
     const features = await recorder.getFeatures();
 
     expect(features.total_samples).toBe(SECRET.length * 6);
@@ -109,7 +132,7 @@ describe('BehavioralCaptureEngine', () => {
     // snapshot would save. Stub it so the test still holds once that is fixed.
     engine.semanticBehaviors.getFeatures = async () => ({});
     engine.startCapture();
-    type(field({ type: 'text' }), SECRET);
+    type(field({ type: 'text', name: 'username' }), SECRET);
     await engine.createSnapshot();
     engine.stopCapture();
     await new Promise((resolve) => { setTimeout(resolve, 0); });
