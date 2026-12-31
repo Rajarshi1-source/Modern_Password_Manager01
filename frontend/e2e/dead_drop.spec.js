@@ -29,6 +29,7 @@ const createDrop = async (page) => {
   }, { times: 1 });
   await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
   await expect(page.getByRole('button', { name: '×' })).toBeDisabled();
+  await expect(page.getByLabel('Secret Data')).toBeDisabled();
   release();
   await expect(page.getByRole('alert')).toContainText('Try again');
   await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();

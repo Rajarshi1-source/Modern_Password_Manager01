@@ -223,7 +223,7 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
             setLink(`${window.location.origin}/security/mesh/collect/${data.dead_drop.id}#${linkKey}`);
         } catch (err) {
             const answer = err.response?.status === 401 ? [SESSION_ENDED] : err.response?.data;
-            setError(answer ? Object.values(answer).flat().join(' ') : 'Could not create the dead drop. Try again.');
+            setError(answer && typeof answer === 'object' ? Object.values(answer).flat().join(' ') : 'Could not create the dead drop. Try again.');
         } finally {
             setCreating(false);
         }
@@ -276,7 +276,8 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
                     </>
                 ) : (
                     <form onSubmit={handleSubmit}>
-                        <div className="modal-body">
+                        {/* Success clears the form, so nothing may be typed meanwhile. */}
+                        <fieldset className="modal-body" disabled={creating}>
                             <div className="form-group">
                                 <label htmlFor="deaddrop-title">Title (not encrypted)</label>
                                 <input
@@ -333,7 +334,7 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
                                 The secret and the note are encrypted on this device. The server cannot read them.
                             </div>
                             {error && <div className="warning-box" role="alert">{error}</div>}
-                        </div>
+                        </fieldset>
                         <div className="modal-footer">
                             <button className="btn primary" type="submit" disabled={creating}>
                                 {creating ? 'Creating...' : '🚀 Create Dead Drop'}
