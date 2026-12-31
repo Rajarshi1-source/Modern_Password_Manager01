@@ -7,7 +7,7 @@
 
 import React, { useState } from 'react';
 import './CollectFragments.css';
-import ApiService from '../../services/api';
+import ApiService, { SESSION_ENDED } from '../../services/api';
 import { accessCodeFor, openDeadDrop } from '../../services/deadDropCrypto';
 import { linkToken } from '../../services/recovery/linkToken';
 import { copySecret } from '../../utils/secureClipboard';
@@ -31,7 +31,7 @@ const CollectFragments = ({ deadDropId, onCancel }) => {
                 setError('This dead drop is damaged and cannot be opened. Ask the sender for a new one.');
             }
         } catch (err) {
-            setError(err.response?.data?.error || err.response?.data?.detail
+            setError((err.response?.status === 401 && SESSION_ENDED) || err.response?.data?.error || err.response?.data?.detail
                 || 'Could not open the dead drop. Check your connection and try again.');
         } finally {
             setBusy(false);

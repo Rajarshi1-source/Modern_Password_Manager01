@@ -100,6 +100,9 @@ def check_expired_deaddrops():
                 # underneath us since the batch was read -- leave it alone.
                 continue
 
+            # Nobody can collect it any more, so erasing does not wait for the notice.
+            current.erase_secret()
+
             # Publish BEFORE marking expired, not after -- and catch a
             # publish failure per row rather than let it abort the rest of
             # the batch. 'expired' drops fall out of this task's own filter

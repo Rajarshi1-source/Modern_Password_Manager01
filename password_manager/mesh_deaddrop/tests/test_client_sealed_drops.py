@@ -6,13 +6,15 @@ only, once, to someone who has the link.
 import base64
 import json
 import os
+import threading
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.test import TestCase
+from django.db import connection, connections
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -28,7 +30,7 @@ def b64url(data):
     return base64.urlsafe_b64encode(data).decode().rstrip('=')
 
 
-class SealedDropTestCase(TestCase):
+class SealedDropMixin:
     def setUp(self):
         self.owner = User.objects.create_user('owner', password='x')  # noqa: S106
         self.recipient = User.objects.create_user('recipient', password='x')  # noqa: S106
@@ -80,6 +82,10 @@ class SealedDropTestCase(TestCase):
         self.assertEqual(drop.secret_hash, '')
         for fragment in drop.fragments.all():
             self.assertEqual((bytes(fragment.encrypted_fragment), fragment.fragment_hash), (b'', ''))
+
+
+class SealedDropTestCase(SealedDropMixin, TestCase):
+    pass
 
 
 class CreateTests(SealedDropTestCase):
@@ -172,6 +178,40 @@ class CollectTests(SealedDropTestCase):
                 (log.claimed_latitude, log.claimed_longitude, log.access_ip, log.user_agent), (None, None, None, ''))
 
 
+class ConcurrentCollectTests(SealedDropMixin, TransactionTestCase):
+    def test_only_one_of_two_simultaneous_requests_gets_the_secret(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('SQLite has no row locks. Runs against PostgreSQL in CI.')
+        drop = self.new_drop()
+        both_checked = threading.Barrier(2)
+        statuses = []
+        real_collected = DeadDrop.mark_collected
+
+        def mark_collected(self, user=None):
+            # Without the row lock both requests get here before either closes the drop.
+            try:
+                both_checked.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            real_collected(self, user)
+
+        def request():
+            try:
+                statuses.append(self.collect(drop).status_code)
+            finally:
+                connections.close_all()
+
+        with patch.object(DeadDrop, 'mark_collected', mark_collected):
+            threads = [threading.Thread(target=request) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=20)
+
+        self.assertEqual(sorted(statuses), [200, 410])
+        self.assertEqual(DeadDropAccess.objects.filter(dead_drop=drop, result='success').count(), 1)
+
+
 class EraseTests(SealedDropTestCase):
     def test_cancel_and_delete_erase(self):
         for drop in (self.new_drop(), self.old_drop()):
@@ -194,6 +234,16 @@ class EraseTests(SealedDropTestCase):
         for drop in drops:
             self.assertErased(drop)
             self.assertEqual(drop.status, 'expired')
+
+    @patch('mesh_deaddrop.tasks.deaddrop_tasks.notify_owner_deaddrop_expired.delay', side_effect=OSError)
+    def test_expiry_erases_when_the_notice_cannot_be_queued(self, _notify):
+        for drop in (self.new_drop(), self.old_drop()):
+            DeadDrop.objects.filter(id=drop.id).update(expires_at=timezone.now() - timedelta(seconds=1))
+            check_expired_deaddrops()
+            drop.refresh_from_db()
+            self.assertEqual((bytes(drop.encrypted_secret), drop.secret_hash), (b'', ''))
+            self.assertFalse(drop.fragments.exclude(encrypted_fragment=b'').exists())
+            self.assertEqual((drop.status, drop.is_active), ('active', True))  # the notice is retried
 
 
 class OldDropTests(SealedDropTestCase):
