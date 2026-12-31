@@ -89,12 +89,13 @@ test('a dead drop is opened once and the server never sees the secret or the key
 test('a social sign-in on the link page keeps the link', async ({ browser }) => {
   const owner = await (await browser.newContext()).newPage();
   await signupAndLogin(owner, { baseUrl, emailPrefix: 'drop-social' });
-  const tokens = await owner.evaluate(() => ({
-    access: localStorage.getItem('accessToken'), refresh: localStorage.getItem('refreshToken') }));
   await navigateInApp(owner, '/security/mesh');
+  const creation = owner.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/mesh/deaddrops/'));
   const link = await createDrop(owner);
 
-  // The popup answers with the tokens of a real session, as /auth/callback does.
+  // The popup answers with the token of a real session, as /auth/callback does. It is
+  // read from a request because cookie sign-in (VITE_USE_COOKIE_AUTH) does not store it.
+  const tokens = { access: (await creation).headers().authorization.replace('Bearer ', '') };
   const context = await browser.newContext();
   await context.route('**/api/auth/oauth/google/**', (route) => route.fulfill({
     contentType: 'text/html',
