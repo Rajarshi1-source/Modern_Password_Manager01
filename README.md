@@ -3169,40 +3169,20 @@ class FHEService {
     }
   }
 
-  // Encrypt password for FHE operations
-  async encryptPassword(password, options = {}) {
-    if (!this.initialized) await this.initialize();
+  // Encrypt a password in the browser
+  async encryptPassword(password) {
+    await this.initialize();
 
-    const { tier = EncryptionTier.HYBRID_FHE } = options;
+    const { ciphertext } = this.wasmLoaded
+      ? await this._encryptWithTFHE(password)
+      : await this._encryptSimulated(password);
 
-    // For client-only tier, use local encryption
-    if (tier === EncryptionTier.CLIENT_ONLY) {
-      return this._clientOnlyEncrypt(password);
-    }
-
-    // For hybrid/full FHE, use backend service
-    const response = await api.post(FHE_CONFIG.ENDPOINTS.ENCRYPT, {
-      data: this._prepareForEncryption(password),
-      tier: tier,
-      operation: FHE_CONFIG.OPERATIONS.PASSWORD_SEARCH
-    });
-
-    return response.data;
+    return { ciphertext, length: password.length, isSimulated: !this.wasmLoaded };
   }
 
-  // Check password strength on encrypted data
-  async checkStrength(encryptedPassword) {
-    const response = await api.post(FHE_CONFIG.ENDPOINTS.STRENGTH_CHECK, {
-      encrypted_password: encryptedPassword,
-      return_details: true
-    });
-
-    return {
-      strength: response.data.strength_score,
-      entropy: response.data.entropy,
-      feedback: response.data.feedback,
-      computation_time: response.data.computation_time_ms
-    };
+  // Score a password on this device; nothing is sent
+  async checkPasswordStrength(password) {
+    return this._estimateStrengthLocally(password);
   }
 }
 ```
