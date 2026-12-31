@@ -250,6 +250,25 @@ describe('a page that is kept after its session ended', () => {
     expect(window.location.href).toBe('/');
   });
 
+  it('shows nothing of another account through the other client either', async () => {
+    const list = () => ApiService.mesh.listDeadDrops().then((r) => r.status, (err) => err.response.status);
+    api.defaults.adapter = axios.defaults.adapter;
+    try {
+      localStorage.setItem('accessToken', jwt(2, 'other'));
+      expect(await list()).toBe(401);
+      expect(axios.defaults.adapter).not.toHaveBeenCalled();
+      expect(localStorage.getItem('accessToken')).toBe(jwt(2, 'other'));
+      expect(window.location.href).toBe('/vault');
+
+      localStorage.setItem('accessToken', jwt(1, 'new'));
+      expect(await list()).toBe(200);
+      release();
+      expect(window.location.href).toBe('/vault');
+    } finally {
+      api.defaults.adapter = realAdapter;
+    }
+  });
+
   it('goes on, and is not left, once the same account signs in again', async () => {
     localStorage.setItem('accessToken', jwt(1, 'new'));
     expect(await collect()).toBe(200);
