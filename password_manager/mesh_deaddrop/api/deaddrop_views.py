@@ -7,7 +7,7 @@ REST API endpoints for mesh dead drop operations.
 Endpoints:
 - /api/mesh/deaddrops/ - List/create dead drops
 - /api/mesh/deaddrops/<id>/ - Detail/delete dead drop
-- /api/mesh/deaddrops/<id>/collect/ - Collect fragments
+- /api/mesh/deaddrops/<id>/collect/ - Collect the sealed secret, once
 - /api/mesh/deaddrops/<id>/cancel/ - Cancel dead drop
 - /api/mesh/nodes/ - List/register mesh nodes
 - /api/mesh/nodes/<id>/ - Node detail/update
@@ -19,6 +19,8 @@ Endpoints:
 @created 2026-01-22
 """
 
+import base64
+
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -26,6 +28,7 @@ from rest_framework.permissions import IsAuthenticated
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 
 from password_manager.throttling import DeadDropCollectThrottle, MeshNodePingThrottle
 
@@ -43,24 +46,18 @@ from ..serializers import (
     MeshNodeSerializer,
     MeshNodeRegisterSerializer,
     LocationClaimSerializer,
-    CollectFragmentsSerializer,
+    CollectDeadDropSerializer,
     DistributionStatusSerializer,
     NFCChallengeSerializer,
     NFCVerifySerializer,
+    hash_access_code,
 )
 from ..services import (
     FragmentDistributionService,
-    LocationVerificationService,
     MeshCryptoService,
     TrustSummary,
     relay_trust_service,
 )
-from ..services.location_verification_service import (
-    LocationClaim,
-    VerificationMethod,
-    VerificationResult,
-)
-from shared.client_ip import get_client_ip
 
 
 # =============================================================================
@@ -72,7 +69,7 @@ class DeadDropListView(APIView):
     List user's dead drops or create a new one.
     
     GET: List all dead drops owned by current user
-    POST: Create a new dead drop with secret
+    POST: Create a new dead drop from a secret sealed on the device
     """
     permission_classes = [IsAuthenticated]
     
@@ -127,22 +124,18 @@ class DeadDropDetailView(APIView):
         serializer = DeadDropDetailSerializer(dead_drop)
         return Response(serializer.data)
     
+    @transaction.atomic
     def delete(self, request, drop_id):
         """Cancel and delete dead drop."""
-        dead_drop = get_object_or_404(DeadDrop, id=drop_id, owner=request.user)
+        dead_drop = get_object_or_404(
+            DeadDrop.objects.select_for_update(), id=drop_id, owner=request.user)
         
         if dead_drop.status == 'collected':
             return Response({
                 'error': 'Cannot delete an already collected dead drop'
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        # Mark as cancelled and deactivate
-        dead_drop.status = 'cancelled'
-        dead_drop.is_active = False
-        dead_drop.save()
-        
-        # Mark all fragments as unavailable
-        dead_drop.fragments.update(is_available=False)
+        dead_drop.close('cancelled')
         
         return Response({
             'message': 'Dead drop cancelled successfully'
@@ -177,170 +170,63 @@ class DeadDropDistributeView(APIView):
 
 class DeadDropCollectView(APIView):
     """
-    Collect fragments from a dead drop.
+    Hand over a sealed dead drop, once.
     
-    POST: Attempt to collect fragments at current location
+    POST: The access code proves the caller has the drop's link. The answer is
+    ciphertext; the key is in the part of the link that never reaches the server.
     """
     permission_classes = [IsAuthenticated]
     throttle_classes = [DeadDropCollectThrottle]
     
     def post(self, request, drop_id):
-        """Collect fragments."""
-        dead_drop = get_object_or_404(DeadDrop, id=drop_id)
-        
-        # Validate request
-        serializer = CollectFragmentsSerializer(data={
-            'dead_drop_id': str(drop_id),
-            'location': request.data.get('location', {}),
-            'access_code': request.data.get('access_code', '')
-        })
-        
+        """Return the sealed secret and close the drop."""
+        serializer = CollectDeadDropSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        code_hash = hash_access_code(serializer.validated_data['access_code'])
         
-        location_data = serializer.validated_data['location']
-        
-        # Check access code if required
-        if dead_drop.access_code_hash:
-            import hashlib
-            provided_code = serializer.validated_data.get('access_code', '')
-            code_hash = hashlib.blake2b(provided_code.encode(), digest_size=32).hexdigest()
-            if code_hash != dead_drop.access_code_hash:
-                self._log_access(dead_drop, request, location_data, 'access_code_wrong', 0)
-                return Response({
-                    'error': 'Invalid access code'
-                }, status=status.HTTP_403_FORBIDDEN)
-        
-        # Verify location
-        location_service = LocationVerificationService()
-        location_claim = LocationClaim(
-            latitude=float(location_data['latitude']),
-            longitude=float(location_data['longitude']),
-            accuracy_meters=float(location_data.get('accuracy_meters', 10)),
-            ble_nodes=location_data.get('ble_nodes', []),
-            wifi_fingerprint=location_data.get('wifi_fingerprint'),
-            nfc_response=location_data.get('nfc_response'),
-        )
-        
-        # Get required BLE node IDs
-        required_nodes = list(
-            dead_drop.fragments.filter(node__isnull=False)
-            .values_list('node_id', flat=True)
-        )
-        
-        verification = location_service.verify_location(
-            claimed=location_claim,
-            target_lat=float(dead_drop.latitude),
-            target_lon=float(dead_drop.longitude),
-            radius_meters=dead_drop.radius_meters,
-            user_id=str(request.user.id),
-            require_ble=dead_drop.require_ble_verification,
-            require_nfc=dead_drop.require_nfc_tap,
-            min_ble_nodes=dead_drop.min_ble_nodes_required,
-        )
-        
-        # Handle verification failure
-        if verification.result == VerificationResult.SPOOFING_DETECTED:
-            self._log_access(dead_drop, request, location_data, 'spoofing_detected', 0)
-            return Response({
-                'error': 'GPS spoofing detected',
-                'details': verification.message
-            }, status=status.HTTP_403_FORBIDDEN)
-        
-        if verification.result != VerificationResult.SUCCESS:
-            result_code = 'location_failed'
-            if not verification.ble_verified:
-                result_code = 'ble_failed'
-            if dead_drop.require_nfc_tap and not verification.nfc_verified:
-                result_code = 'nfc_failed'
+        # The lock lets only one of two simultaneous requests have the drop.
+        with transaction.atomic():
+            dead_drop = get_object_or_404(DeadDrop.objects.select_for_update(), id=drop_id)
             
-            self._log_access(dead_drop, request, location_data, result_code, 0)
-            return Response({
-                'error': 'Location verification failed',
-                'details': verification.message,
-                'confidence': verification.confidence,
-                'gps_verified': verification.gps_verified,
-                'ble_verified': verification.ble_verified,
-                'nfc_verified': verification.nfc_verified,
-            }, status=status.HTTP_403_FORBIDDEN)
+            if not constant_time_compare(code_hash, dead_drop.access_code_hash or ''):
+                self._log_access(dead_drop, request, 'access_code_wrong')
+                return Response({
+                    'error': 'This link is not valid.'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            if not dead_drop.is_client_sealed or not dead_drop.is_active or dead_drop.is_expired:
+                return Response({
+                    'error': 'This dead drop was already opened, was cancelled or has expired.'
+                }, status=status.HTTP_410_GONE)
+            
+            sealed_secret = base64.urlsafe_b64encode(dead_drop.encrypted_secret).decode()
+            dead_drop.mark_collected(request.user)
+            self._log_access(dead_drop, request, 'success')
         
-        # Collect fragments
-        distribution_service = FragmentDistributionService()
-        visible_node_ids = [n.get('id') for n in location_data.get('ble_nodes', [])]
-        
-        collection = distribution_service.collect_fragments(
-            dead_drop=dead_drop,
-            accessor=request.user,
-            visible_node_ids=visible_node_ids
-        )
-        
-        # Log access attempt
-        result_code = 'success' if collection.success else 'insufficient_fragments'
-        self._log_access(
-            dead_drop, request, location_data, result_code,
-            collection.fragments_collected,
-            verification
-        )
-        
-        if collection.success:
-            return Response({
-                'message': 'Secret reconstructed successfully',
-                'secret': collection.reconstructed_secret.decode() if collection.reconstructed_secret else None,
-                'fragments_collected': collection.fragments_collected,
-            })
-        else:
-            return Response({
-                'error': 'Failed to collect enough fragments',
-                'fragments_collected': collection.fragments_collected,
-                'fragments_needed': collection.fragments_needed,
-                'errors': collection.errors
-            }, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'title': dead_drop.title, 'sealed_secret': sealed_secret})
     
-    def _log_access(self, dead_drop, request, location_data, result, fragments_collected, verification=None):
-        """Log access attempt."""
-        DeadDropAccess.objects.create(
-            dead_drop=dead_drop,
-            accessor=request.user,
-            claimed_latitude=location_data['latitude'],
-            claimed_longitude=location_data['longitude'],
-            claimed_accuracy_meters=location_data.get('accuracy_meters'),
-            gps_verified=verification.gps_verified if verification else False,
-            ble_verified=verification.ble_verified if verification else False,
-            nfc_verified=verification.nfc_verified if verification else False,
-            ble_nodes_detected=len(location_data.get('ble_nodes', [])),
-            ble_node_ids=[n.get('id') for n in location_data.get('ble_nodes', [])],
-            velocity_check_passed=verification.velocity_check_passed if verification else True,
-            result=result,
-            fragments_collected=fragments_collected,
-            reconstruction_successful=(result == 'success'),
-            access_ip=self._get_client_ip(request),
-            user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
-        )
-    
-    def _get_client_ip(self, request):
-        """Get client IP address."""
-        return get_client_ip(request)
+    def _log_access(self, dead_drop, request, result):
+        """Record who and when. Not where from: no position, address or device."""
+        DeadDropAccess.objects.create(dead_drop=dead_drop, accessor=request.user, result=result)
 
 
 class DeadDropCancelView(APIView):
     """Cancel a dead drop."""
     permission_classes = [IsAuthenticated]
     
+    @transaction.atomic
     def post(self, request, drop_id):
         """Cancel dead drop."""
-        dead_drop = get_object_or_404(DeadDrop, id=drop_id, owner=request.user)
+        dead_drop = get_object_or_404(
+            DeadDrop.objects.select_for_update(), id=drop_id, owner=request.user)
         
         if dead_drop.status == 'collected':
             return Response({
                 'error': 'Cannot cancel collected dead drop'
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        dead_drop.status = 'cancelled'
-        dead_drop.is_active = False
-        dead_drop.save()
-        
-        # Invalidate fragments
-        dead_drop.fragments.update(is_available=False)
+        dead_drop.close('cancelled')
         
         return Response({
             'message': 'Dead drop cancelled'

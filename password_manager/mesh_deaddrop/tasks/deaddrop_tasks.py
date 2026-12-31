@@ -79,9 +79,7 @@ def check_expired_deaddrops():
         # `batch` is a snapshot read before this loop started, and can be
         # stale by the time any individual row's turn comes up -- most
         # plausibly a legitimate LAST-MINUTE collection racing the same
-        # window this task is sweeping (DeadDropCollectView has no expiry
-        # check of its own, so a collection already in flight when a drop
-        # crosses expires_at can still complete). Lock and re-check this
+        # window this task is sweeping. Lock and re-check this
         # exact row before touching it, rather than blindly writing over
         # whatever `mark_collected()` (models.py) may have already
         # committed: without this, a drop the user successfully collected
@@ -130,9 +128,7 @@ def check_expired_deaddrops():
                 )
                 continue
 
-            current.status = 'expired'
-            current.is_active = False
-            current.save()
+            current.close('expired')
             expired_count += 1
             logger.info(f"Marked dead drop {current.id} as expired")
 
@@ -317,6 +313,9 @@ def notify_owner_deaddrop_expired(dead_drop_id: str):
         logger.warning(f"Owner of dead drop {dead_drop_id} has no email")
         return
 
+    old_drop_note = '' if dead_drop.is_client_sealed else (
+        "\nThis drop was made before dead drops were encrypted on your device, so our "
+        "server could read it.\nPlease change the password it contained.\n")
     subject = f"Dead Drop Expired: {dead_drop.title}"
     message = f"""
 Hello {dead_drop.owner.username},
@@ -326,7 +325,7 @@ Your dead drop "{dead_drop.title}" has expired and is no longer accessible.
 The secret was not collected before the expiration time.
 
 If you need to share the secret again, please create a new dead drop.
-
+{old_drop_note}
 Best regards,
 Password Manager Security Team
     """

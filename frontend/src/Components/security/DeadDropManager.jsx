@@ -2,14 +2,17 @@
  * Dead Drop Manager Component
  * ============================
  * 
- * Dashboard for managing mesh dead drop password sharing.
- * Lists all dead drops, shows status, and allows collection.
+ * Create, list and cancel dead drops. The secret is sealed here and the key goes
+ * only into the link the owner sends (services/deadDropCrypto.js).
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import './DeadDropManager.css';
+import ApiService from '../../services/api';
+import { sealDeadDrop } from '../../services/deadDropCrypto';
 import { authHeader } from '../../utils/authHeader';
+import { copySecret } from '../../utils/secureClipboard';
 
 const API_BASE = '/api/mesh';
 
@@ -90,7 +93,7 @@ const DeadDropManager = () => {
             <div className="manager-header">
                 <div className="header-left">
                     <h1>📡 Dead Drop Manager</h1>
-                    <p>Secure offline password sharing via mesh networks</p>
+                    <p>Share a secret once, through a link only you can hand out</p>
                 </div>
                 <button
                     className="create-btn"
@@ -144,35 +147,16 @@ const DeadDropManager = () => {
 
                             <div className="drop-info">
                                 <div className="info-item">
-                                    <span className="label">🎯 Threshold</span>
-                                    <span className="value">{drop.threshold_display}</span>
-                                </div>
-                                <div className="info-item">
                                     <span className="label">⏱️ Expires</span>
                                     <span className="value">
                                         {formatTimeRemaining(drop.time_remaining_seconds)}
                                     </span>
                                 </div>
-                                <div className="info-item">
-                                    <span className="label">📍 Radius</span>
-                                    <span className="value">{drop.radius_meters}m</span>
-                                </div>
                             </div>
 
-                            {drop.location_hint && (
-                                <p className="location-hint">
-                                    💡 {drop.location_hint}
-                                </p>
+                            {!drop.is_client_sealed && (
+                                <p className="location-hint">⚠️ Made before encryption. Change this password.</p>
                             )}
-
-                            <div className="verification-badges">
-                                {drop.require_ble_verification && (
-                                    <span className="verify-badge ble">📶 BLE</span>
-                                )}
-                                {drop.require_nfc_tap && (
-                                    <span className="verify-badge nfc">📱 NFC</span>
-                                )}
-                            </div>
                         </motion.div>
                     ))
                 )}
@@ -207,60 +191,28 @@ const DeadDropManager = () => {
 
 // Create Dead Drop Modal
 const CreateDeadDropModal = ({ onClose, onCreated }) => {
-    const [step, setStep] = useState(1);
     const [creating, setCreating] = useState(false);
-    const [formData, setFormData] = useState({
-        title: '',
-        description: '',
-        secret: '',
-        latitude: '',
-        longitude: '',
-        radius_meters: 50,
-        location_hint: '',
-        required_fragments: 3,
-        total_fragments: 5,
-        expires_in_hours: 168,
-        require_ble_verification: true,
-        require_nfc_tap: false,
-        recipient_email: ''
-    });
+    const [error, setError] = useState('');
+    const [link, setLink] = useState('');
+    const [formData, setFormData] = useState({ title: '', secret: '', place: '', expires_in_hours: 168 });
 
-    // Get current location
-    const getCurrentLocation = () => {
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    setFormData(prev => ({
-                        ...prev,
-                        latitude: position.coords.latitude.toFixed(6),
-                        longitude: position.coords.longitude.toFixed(6)
-                    }));
-                },
-                (error) => console.error('Geolocation error:', error)
-            );
-        }
-    };
-
-    const handleSubmit = async () => {
+    const handleSubmit = async (event) => {
+        event.preventDefault();
         setCreating(true);
+        setError('');
         try {
-            const response = await fetch(`${API_BASE}/deaddrops/`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...authHeader()
-                },
-                body: JSON.stringify(formData)
+            const { linkKey, accessCode, sealedSecret } = await sealDeadDrop(formData);
+            const { data } = await ApiService.mesh.createDeadDrop({
+                title: formData.title,
+                sealed_secret: sealedSecret,
+                access_code: accessCode,
+                expires_in_hours: formData.expires_in_hours
             });
-
-            if (response.ok) {
-                onCreated();
-            } else {
-                const error = await response.json();
-                alert('Failed to create dead drop: ' + JSON.stringify(error));
-            }
-        } catch (error) {
-            alert('Error: ' + error.message);
+            setFormData({ ...formData, secret: '', place: '' });
+            setLink(`${window.location.origin}/security/mesh/collect/${data.dead_drop.id}#${linkKey}`);
+        } catch (err) {
+            const answer = err.response?.data;
+            setError(answer ? Object.values(answer).flat().join(' ') : 'Could not create the dead drop. Try again.');
         } finally {
             setCreating(false);
         }
@@ -280,161 +232,82 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
                 exit={{ scale: 0.9, opacity: 0 }}
             >
                 <div className="modal-header">
-                    <h2>📡 Create Dead Drop</h2>
-                    <button className="close-btn" onClick={onClose}>×</button>
+                    <h2>📡 {link ? 'Send This Link' : 'Create Dead Drop'}</h2>
+                    <button className="close-btn" onClick={link ? onCreated : onClose}>×</button>
                 </div>
 
-                <div className="step-indicator">
-                    {['Basic Info', 'Location', 'Security', 'Review'].map((name, i) => (
-                        <div
-                            key={i}
-                            className={`step ${step === i + 1 ? 'active' : ''} ${step > i + 1 ? 'completed' : ''}`}
-                        >
-                            <span className="step-num">{i + 1}</span>
-                            <span className="step-name">{name}</span>
-                        </div>
-                    ))}
-                </div>
-
-                <div className="modal-body">
-                    {step === 1 && (
-                        <div className="step-content">
+                {link ? (
+                    <>
+                        <div className="modal-body">
                             <div className="form-group">
-                                <label>Title</label>
+                                <label htmlFor="deaddrop-link">Link for the recipient</label>
+                                <textarea id="deaddrop-link" className="secret-input" readOnly value={link} />
+                            </div>
+                            <div className="warning-box">
+                                ⚠️ Copy it now. We do not have the key in this link and cannot show it again.
+                                Anyone who signs in with this link can open the drop, once, so send it
+                                through a private channel.
+                            </div>
+                            {error && <div className="warning-box" role="alert">{error}</div>}
+                        </div>
+                        <div className="modal-footer">
+                            <button
+                                className="btn secondary"
+                                onClick={() => copySecret(link).catch(
+                                    () => setError('Could not copy the link. Copy it by hand.'),
+                                )}
+                            >
+                                📋 Copy Link
+                            </button>
+                            <button className="btn primary" onClick={onCreated}>Done</button>
+                        </div>
+                    </>
+                ) : (
+                    <form onSubmit={handleSubmit}>
+                        <div className="modal-body">
+                            <div className="form-group">
+                                <label htmlFor="deaddrop-title">Title (not encrypted)</label>
                                 <input
+                                    id="deaddrop-title"
                                     type="text"
+                                    required
+                                    maxLength={255}
                                     value={formData.title}
                                     onChange={e => setFormData({ ...formData, title: e.target.value })}
-                                    placeholder="e.g., Emergency Access Codes"
+                                    placeholder="e.g., For Sam"
                                 />
                             </div>
                             <div className="form-group">
-                                <label>Description (Optional)</label>
+                                <label htmlFor="deaddrop-secret">Secret Data</label>
                                 <textarea
-                                    value={formData.description}
-                                    onChange={e => setFormData({ ...formData, description: e.target.value })}
-                                    placeholder="Brief description..."
-                                />
-                            </div>
-                            <div className="form-group">
-                                <label>Secret Data</label>
-                                <textarea
+                                    id="deaddrop-secret"
                                     className="secret-input"
+                                    required
+                                    maxLength={10000}
+                                    autoComplete="off"
+                                    spellCheck={false}
                                     value={formData.secret}
                                     onChange={e => setFormData({ ...formData, secret: e.target.value })}
                                     placeholder="Enter the secret password or data to share..."
                                 />
                             </div>
-                        </div>
-                    )}
-
-                    {step === 2 && (
-                        <div className="step-content">
-                            <div className="location-section">
-                                <button
-                                    className="location-btn"
-                                    onClick={getCurrentLocation}
-                                >
-                                    📍 Use Current Location
-                                </button>
-
-                                <div className="form-row">
-                                    <div className="form-group">
-                                        <label>Latitude</label>
-                                        <input
-                                            type="text"
-                                            value={formData.latitude}
-                                            onChange={e => setFormData({ ...formData, latitude: e.target.value })}
-                                            placeholder="40.7128"
-                                        />
-                                    </div>
-                                    <div className="form-group">
-                                        <label>Longitude</label>
-                                        <input
-                                            type="text"
-                                            value={formData.longitude}
-                                            onChange={e => setFormData({ ...formData, longitude: e.target.value })}
-                                            placeholder="-74.0060"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Collection Radius (meters)</label>
-                                    <input
-                                        type="range"
-                                        min="10"
-                                        max="200"
-                                        value={formData.radius_meters}
-                                        onChange={e => setFormData({ ...formData, radius_meters: parseInt(e.target.value) })}
-                                    />
-                                    <span className="range-value">{formData.radius_meters}m</span>
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Location Hint</label>
-                                    <input
-                                        type="text"
-                                        value={formData.location_hint}
-                                        onChange={e => setFormData({ ...formData, location_hint: e.target.value })}
-                                        placeholder="e.g., Behind the main fountain"
-                                    />
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {step === 3 && (
-                        <div className="step-content">
-                            <div className="threshold-section">
-                                <h4>🔐 Shamir Threshold (3-of-5 recommended)</h4>
-                                <div className="form-row">
-                                    <div className="form-group">
-                                        <label>Required Fragments (k)</label>
-                                        <input
-                                            type="number"
-                                            min="2"
-                                            max="10"
-                                            value={formData.required_fragments}
-                                            onChange={e => setFormData({ ...formData, required_fragments: parseInt(e.target.value) })}
-                                        />
-                                    </div>
-                                    <div className="form-group">
-                                        <label>Total Fragments (n)</label>
-                                        <input
-                                            type="number"
-                                            min="2"
-                                            max="20"
-                                            value={formData.total_fragments}
-                                            onChange={e => setFormData({ ...formData, total_fragments: parseInt(e.target.value) })}
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="verification-section">
-                                <h4>✓ Verification Requirements</h4>
-                                <label className="checkbox-label">
-                                    <input
-                                        type="checkbox"
-                                        checked={formData.require_ble_verification}
-                                        onChange={e => setFormData({ ...formData, require_ble_verification: e.target.checked })}
-                                    />
-                                    <span>Require BLE beacon detection</span>
-                                </label>
-                                <label className="checkbox-label">
-                                    <input
-                                        type="checkbox"
-                                        checked={formData.require_nfc_tap}
-                                        onChange={e => setFormData({ ...formData, require_nfc_tap: e.target.checked })}
-                                    />
-                                    <span>Require NFC tap (optional)</span>
-                                </label>
-                            </div>
-
                             <div className="form-group">
-                                <label>Expiration (hours)</label>
+                                <label htmlFor="deaddrop-place">Place or note for the recipient (optional)</label>
+                                <input
+                                    id="deaddrop-place"
+                                    type="text"
+                                    maxLength={500}
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                    value={formData.place}
+                                    onChange={e => setFormData({ ...formData, place: e.target.value })}
+                                    placeholder="e.g., Behind the main fountain"
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="deaddrop-expiry">Expiration</label>
                                 <select
+                                    id="deaddrop-expiry"
                                     value={formData.expires_in_hours}
                                     onChange={e => setFormData({ ...formData, expires_in_hours: parseInt(e.target.value) })}
                                 >
@@ -444,90 +317,18 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
                                     <option value="720">30 days</option>
                                 </select>
                             </div>
-
-                            <div className="form-group">
-                                <label>Recipient Email (optional)</label>
-                                <input
-                                    type="email"
-                                    value={formData.recipient_email}
-                                    onChange={e => setFormData({ ...formData, recipient_email: e.target.value })}
-                                    placeholder="recipient@example.com"
-                                />
-                            </div>
-                        </div>
-                    )}
-
-                    {step === 4 && (
-                        <div className="step-content review-content">
-                            <h4>📋 Review Your Dead Drop</h4>
-                            <div className="review-grid">
-                                <div className="review-item">
-                                    <span className="review-label">Title</span>
-                                    <span className="review-value">{formData.title}</span>
-                                </div>
-                                <div className="review-item">
-                                    <span className="review-label">Location</span>
-                                    <span className="review-value">
-                                        {formData.latitude}, {formData.longitude}
-                                    </span>
-                                </div>
-                                <div className="review-item">
-                                    <span className="review-label">Threshold</span>
-                                    <span className="review-value">
-                                        {formData.required_fragments}-of-{formData.total_fragments}
-                                    </span>
-                                </div>
-                                <div className="review-item">
-                                    <span className="review-label">Expires In</span>
-                                    <span className="review-value">{formData.expires_in_hours} hours</span>
-                                </div>
-                                <div className="review-item">
-                                    <span className="review-label">BLE Required</span>
-                                    <span className="review-value">
-                                        {formData.require_ble_verification ? 'Yes' : 'No'}
-                                    </span>
-                                </div>
-                                <div className="review-item">
-                                    <span className="review-label">NFC Required</span>
-                                    <span className="review-value">
-                                        {formData.require_nfc_tap ? 'Yes' : 'No'}
-                                    </span>
-                                </div>
-                            </div>
-
                             <div className="warning-box">
-                                ⚠️ The secret will be split into fragments and distributed to mesh nodes.
-                                Make sure you've set the correct location!
+                                The secret and the note are encrypted on this device. The server cannot read them.
                             </div>
+                            {error && <div className="warning-box" role="alert">{error}</div>}
                         </div>
-                    )}
-                </div>
-
-                <div className="modal-footer">
-                    {step > 1 && (
-                        <button className="btn secondary" onClick={() => setStep(s => s - 1)}>
-                            Back
-                        </button>
-                    )}
-
-                    {step < 4 ? (
-                        <button
-                            className="btn primary"
-                            onClick={() => setStep(s => s + 1)}
-                            disabled={step === 1 && (!formData.title || !formData.secret)}
-                        >
-                            Next
-                        </button>
-                    ) : (
-                        <button
-                            className="btn primary"
-                            onClick={handleSubmit}
-                            disabled={creating}
-                        >
-                            {creating ? 'Creating...' : '🚀 Create Dead Drop'}
-                        </button>
-                    )}
-                </div>
+                        <div className="modal-footer">
+                            <button className="btn primary" type="submit" disabled={creating}>
+                                {creating ? 'Creating...' : '🚀 Create Dead Drop'}
+                            </button>
+                        </div>
+                    </form>
+                )}
             </motion.div>
         </motion.div>
     );
@@ -535,32 +336,14 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
 
 // Dead Drop Detail Modal
 const DeadDropDetailModal = ({ drop, onClose, onUpdate }) => {
-    const [distribStatus, setDistribStatus] = useState(null);
     const [cancelling, setCancelling] = useState(false);
-
-    useEffect(() => {
-        // Fetch distribution status
-        fetch(`${API_BASE}/deaddrops/${drop.id}/`, {
-            headers: {
-                ...authHeader()
-            }
-        })
-            .then(r => r.json())
-            .then(data => setDistribStatus(data.distribution_status))
-            .catch(console.error);
-    }, [drop.id]);
 
     const handleCancel = async () => {
         if (!window.confirm('Are you sure you want to cancel this dead drop?')) return;
 
         setCancelling(true);
         try {
-            await fetch(`${API_BASE}/deaddrops/${drop.id}/cancel/`, {
-                method: 'POST',
-                headers: {
-                    ...authHeader()
-                }
-            });
+            await ApiService.mesh.cancelDeadDrop(drop.id);
             onUpdate();
             onClose();
         } catch (error) {
@@ -601,43 +384,16 @@ const DeadDropDetailModal = ({ drop, onClose, onUpdate }) => {
                         </span>
                     </div>
 
-                    {distribStatus && (
-                        <div className="detail-section">
-                            <h4>Distribution Status</h4>
-                            <div className="distrib-grid">
-                                <div className="distrib-item">
-                                    <span className="num">{distribStatus.distributed}</span>
-                                    <span className="label">Distributed</span>
-                                </div>
-                                <div className="distrib-item">
-                                    <span className="num">{distribStatus.available}</span>
-                                    <span className="label">Available</span>
-                                </div>
-                                <div className="distrib-item">
-                                    <span className="num">{distribStatus.nodes_online}</span>
-                                    <span className="label">Nodes Online</span>
-                                </div>
-                            </div>
-                            <div className={`health-badge ${distribStatus.health}`}>
-                                {distribStatus.health === 'good' ? '✓ Healthy' : '⚠️ Degraded'}
-                            </div>
+                    {!drop.is_client_sealed && (
+                        <div className="warning-box">
+                            ⚠️ This drop was made before secrets were encrypted on your device, so our server
+                            could read it. It can no longer be opened. Change the password it contained,
+                            then cancel the drop to erase it.
                         </div>
                     )}
-
-                    <div className="detail-section">
-                        <h4>Location</h4>
-                        <p>{drop.latitude}, {drop.longitude}</p>
-                        {drop.location_hint && <p className="hint">💡 {drop.location_hint}</p>}
-                    </div>
-
-                    <div className="detail-section">
-                        <h4>Security</h4>
-                        <p>Threshold: {drop.threshold_display}</p>
-                        <p>Radius: {drop.radius_meters}m</p>
-                    </div>
                 </div>
 
-                {drop.status === 'active' && (
+                {drop.is_active && (
                     <div className="modal-footer">
                         <button
                             className="btn danger"

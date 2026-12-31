@@ -84,6 +84,8 @@ class DeadDropAdmin(admin.ModelAdmin):
     status_badge.short_description = 'Status'
     
     def location_display(self, obj):
+        if obj.latitude is None or obj.longitude is None:
+            return '-'
         return f"{float(obj.latitude):.4f}, {float(obj.longitude):.4f}"
     location_display.short_description = 'Location'
 

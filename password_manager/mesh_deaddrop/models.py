@@ -52,6 +52,10 @@ class DeadDrop(models.Model):
         ('cancelled', 'Cancelled'),
     ]
     
+    # `encryption_algorithm` of a drop sealed in the owner's browser: the key is
+    # only in the link. Any other value is an old drop whose secret the server saw.
+    CLIENT_SEALED = 'AES-256-GCM-client-v1'
+    
     # Identity
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(
@@ -62,15 +66,20 @@ class DeadDrop(models.Model):
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     
-    # Location (GPS coordinates + geofence)
+    # Location (GPS coordinates + geofence). Old drops only: a sealed drop keeps
+    # its meeting place inside the ciphertext.
     latitude = models.DecimalField(
         max_digits=9, 
         decimal_places=6,
+        null=True,
+        blank=True,
         help_text="Latitude of dead drop location"
     )
     longitude = models.DecimalField(
         max_digits=9, 
         decimal_places=6,
+        null=True,
+        blank=True,
         help_text="Longitude of dead drop location"
     )
     radius_meters = models.IntegerField(
@@ -85,11 +94,12 @@ class DeadDrop(models.Model):
     
     # Encrypted Secret
     encrypted_secret = models.BinaryField(
-        help_text="Full encrypted secret (only for verification)"
+        help_text="Ciphertext from the owner's browser; empty once the drop is closed"
     )
     secret_hash = models.CharField(
         max_length=128,
-        help_text="BLAKE3 hash of original secret"
+        blank=True,
+        help_text="Old drops only: hash of the original secret"
     )
     encryption_algorithm = models.CharField(
         max_length=50,
@@ -187,12 +197,27 @@ class DeadDrop(models.Model):
     def threshold_display(self):
         return f"{self.required_fragments}-of-{self.total_fragments}"
     
+    @property
+    def is_client_sealed(self):
+        return self.encryption_algorithm == self.CLIENT_SEALED
+    
     def mark_collected(self, user=None):
         """Mark the dead drop as successfully collected."""
-        self.status = 'collected'
         self.collected_at = timezone.now()
+        self.close('collected')
+    
+    def close(self, status):
+        """End the drop and erase its secret, which nobody can collect any more."""
+        self.status = status
         self.is_active = False
+        self.erase_secret()
+    
+    def erase_secret(self):
+        """Erase the ciphertext and, for old drops, the shares and hashes of the secret."""
+        self.encrypted_secret = b''
+        self.secret_hash = ''
         self.save()
+        self.fragments.update(encrypted_fragment=b'', fragment_hash='', is_available=False)
 
 
 # =============================================================================
@@ -554,9 +579,9 @@ class DeadDropAccess(models.Model):
     # Timing
     access_time = models.DateTimeField(auto_now_add=True)
     
-    # Location claim
-    claimed_latitude = models.DecimalField(max_digits=9, decimal_places=6)
-    claimed_longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    # Location claim (not recorded for sealed drops)
+    claimed_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    claimed_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     claimed_accuracy_meters = models.FloatField(null=True, blank=True)
     
     # Verification results

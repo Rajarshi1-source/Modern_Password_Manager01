@@ -451,9 +451,8 @@ const SocialRecoveryVoucherAccept = lazy(() => import('./Components/recovery/soc
 const SocialRecoveryGuardianKey = lazy(() => import('./Components/recovery/social/GuardianKey'));
 const SocialRecoveryAttestationForm = lazy(() => import('./Components/recovery/social/AttestationForm'));
 
-// Dead Drop Mesh (BLE mesh + Shamir fragments + geofenced collection).
+// Dead drops: sealed in the browser, opened once from a link.
 const DeadDropManager = lazy(() => import('./Components/security/DeadDropManager'));
-const MeshNetworkMap = lazy(() => import('./Components/security/MeshNetworkMap'));
 const DeadDropCollectPage = lazy(() => import('./Components/security/DeadDropCollectPage'));
 
 // Personality-Based Security Questions.
@@ -2742,7 +2741,7 @@ function App() {
                   </ErrorBoundary>
                 } />
 
-                {/* Dead Drop Mesh: geofenced Shamir fragments distributed over a BLE mesh. */}
+                {/* Dead drops: sealed in the browser, opened once from a link. */}
                 <Route path="/security/mesh" element={
                   !isAuthenticated ? <Navigate to="/" /> : (
                     <ErrorBoundary fallbackMessage="Failed to load Dead Drop Manager">
@@ -2750,15 +2749,9 @@ function App() {
                     </ErrorBoundary>
                   )
                 } />
-                <Route path="/security/mesh/map" element={
-                  !isAuthenticated ? <Navigate to="/" /> : (
-                    <ErrorBoundary fallbackMessage="Failed to load Mesh Network Map">
-                      <MeshNetworkMap />
-                    </ErrorBoundary>
-                  )
-                } />
+                {/* Signs in on this page: a redirect would lose the drop's link. */}
                 <Route path="/security/mesh/collect/:dropId" element={
-                  !isAuthenticated ? <Navigate to="/" /> : (
+                  !isAuthenticated ? mainContent : (
                     <ErrorBoundary fallbackMessage="Failed to load Dead Drop Collection">
                       <DeadDropCollectPage />
                     </ErrorBoundary>
