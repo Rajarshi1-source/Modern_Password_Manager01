@@ -213,16 +213,26 @@ describe('a cookie refresh', () => {
       const request = axios.post('/api/a/').catch((err) => err.response.status);
       (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
       expect(await request).toBe(401);
-      expect(await axios.post('/api/a/').catch((err) => err.response.status)).toBe(401);
       expect(window.location.href).toBe('/vault');
       release();
       expect(window.location.href).toBe('/');
+    });
+
+    it('goes on after another account was refused, once its own has the cookie again', async () => {
+      const refused = axios.post('/api/a/').catch((err) => err.response.status);
+      (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
+      expect(await refused).toBe(401);
+      const request = axios.post('/api/a/');
+      (await waitFor(REFRESH, 2)).answer(200, { access: FRESH });
+      expect((await request).status).toBe(200);
     });
 
     it('goes on once the same account signs in again', async () => {
       const request = axios.post('/api/a/');
       (await waitFor(REFRESH, 1)).answer(200, { access: FRESH });
       expect((await request).status).toBe(200);
+      release();
+      expect(window.location.href).toBe('/vault');
     });
   });
 

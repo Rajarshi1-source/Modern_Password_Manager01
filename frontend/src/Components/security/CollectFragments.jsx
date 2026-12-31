@@ -35,7 +35,7 @@ const CollectFragments = ({ deadDropId, onCancel }) => {
             }
         } catch (err) {
             setError((err.response?.status === 401 && SESSION_ENDED) || err.response?.data?.error || err.response?.data?.detail
-                || 'Could not open the dead drop. Check your connection and try again.');
+                || 'Could not open the dead drop. Check your connection and try again. If it was already opened by then, the answer was lost: ask the sender for a new one.');
         } finally {
             setBusy(false);
         }

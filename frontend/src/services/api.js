@@ -123,7 +123,7 @@ const postKeepingPage = (url, data) => axios.post(url, data, {
   headers: authHeader(),
   _noAuthRedirect: true,
 });
-export const SESSION_ENDED = 'Your session has ended. Keep this page open, sign in again in another tab, then try again here.';
+export const SESSION_ENDED = 'Your session has ended. Keep this page open, sign in to the same account again in another tab, then try again here.';
 
 // API endpoints
 const ApiService = {

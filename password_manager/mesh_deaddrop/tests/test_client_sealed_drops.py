@@ -173,11 +173,15 @@ class CollectTests(SealedDropTestCase):
         self.assertEqual(APIClient().post(url, {'access_code': self.code}, format='json').status_code, 401)
 
     def test_expired_and_cancelled_drops_stay_shut(self):
-        expired, cancelled = self.new_drop(), self.new_drop()
+        expired = self.new_drop()
         DeadDrop.objects.filter(id=expired.id).update(expires_at=timezone.now() - timedelta(seconds=1))
+        cancelled = self.new_drop()
+        self.assertNotEqual(cancelled, expired)
         self.assertEqual(self.client.post(f'{LIST}{cancelled.id}/cancel/').status_code, 200)
         for drop in (expired, cancelled):
             self.assertEqual(self.collect(drop).status_code, 410)
+        expired.refresh_from_db()
+        self.assertTrue(expired.is_active)  # refused for its date, not because it was closed
 
     def test_log_says_who_but_not_where_from(self):
         drop = self.new_drop()
