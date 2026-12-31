@@ -154,12 +154,12 @@ it.each([
 it('a background request leaves the page only when nothing on it would be lost', async () => {
   const viaAxios = () => axios.post('/api/analytics/events/');
   const viaApi = () => ApiService.mesh.listDeadDrops();
-  const pageAfter = async (send) => {
+  const pageAfter = async (send, status = 500) => {
     refresh = undefined;
     const answered = send().catch((err) => err);
     if (send === viaAxios) {
       await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
-      refresh(500);
+      refresh(status);
     }
     await answered;
     const { href } = window.location;
@@ -174,13 +174,30 @@ it('a background request leaves the page only when nothing on it would be lost',
   expect(await pageAfter(viaAxios)).toBe('/vault');
   expect(await pageAfter(viaApi)).toBe('/vault');
   expect(stored()).toEqual(['old-access', 'old-refresh']);
-  release(); // the page that was kept is left now
+  release(); // that was an outage: the session may still be good
+  expect(window.location.href).toBe('/vault');
+
+  const releaseEnded = keepPage();
+  expect(await pageAfter(viaAxios, 401)).toBe('/vault');
+  releaseEnded(); // the page that was kept is left now
   expect(window.location.href).toBe('/');
+  signIn('old');
   window.location.href = '/vault';
   expect(await pageAfter(viaAxios)).toBe('/');
   signIn('old');
   expect(await pageAfter(viaApi)).toBe('/login');
   api.defaults.adapter = realAdapter;
+});
+
+it.each([429, 503])('a refresh answered with %i is an error to try again, also for requests that waited', async (status) => {
+  refresh = undefined;
+  const release = keepPage();
+  const requests = await requestsDuringRefresh();
+  refresh(status);
+  expect(await Promise.all(requests)).toEqual([status, status]);
+  expect(stored()).toEqual(['old-access', 'old-refresh']);
+  release();
+  expect(window.location.href).toBe('/vault');
 });
 
 describe('a page that is kept after its session ended', () => {
@@ -214,6 +231,25 @@ describe('a page that is kept after its session ended', () => {
     expect(window.location.href).toBe('/');
   });
 
+  it('is bound to its account by a request of the other client too', async () => {
+    release();
+    window.location.href = '/vault';
+    localStorage.setItem('accessToken', jwt(1, 'old'));
+    release = keepPage();
+    ended = true;
+    api.defaults.adapter = axios.defaults.adapter;
+    await ApiService.mesh.listDeadDrops().catch((err) => err);
+    api.defaults.adapter = realAdapter;
+    ended = false;
+    axios.defaults.adapter.mockClear();
+
+    localStorage.setItem('accessToken', jwt(2, 'other'));
+    expect(await collect()).toBe(401);
+    expect(axios.defaults.adapter).not.toHaveBeenCalled();
+    release();
+    expect(window.location.href).toBe('/');
+  });
+
   it('goes on, and is not left, once the same account signs in again', async () => {
     localStorage.setItem('accessToken', jwt(1, 'new'));
     expect(await collect()).toBe(200);
@@ -236,7 +272,7 @@ it('a refresh without an answer ends in time and keeps the stored session', asyn
   axios.defaults.adapter = vi.fn((config) => (config.url === REFRESH_URL
     ? Promise.reject(new AxiosError('timeout', 'ECONNABORTED', config)) : adapter(config)));
   const err = await ApiService.mesh.collect('drop-1', { access_code: 'code' }).catch((e) => e);
-  expect(err.response.status).toBe(401);
+  expect(err.code).toBe('ECONNABORTED'); // not the 401, which would say that the session ended
   expect(stored()).toEqual(['old-access', 'old-refresh']);
   const sent = axios.defaults.adapter.mock.calls.map(([c]) => c).find((c) => c.url === REFRESH_URL);
   expect(sent.timeout).toBe(30000);

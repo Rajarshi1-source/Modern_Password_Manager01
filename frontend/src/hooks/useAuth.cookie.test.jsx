@@ -197,6 +197,18 @@ describe('a cookie refresh', () => {
     expect(sent.map((r) => r.url)).toEqual([REFRESH]); // the other session is not signed out
   });
 
+  it('that fails for an outage does not say that the session of a kept page ended', async () => {
+    const release = (await import('../utils/keepPage')).keepPage();
+    const requests = await requestsDuringRefresh();
+    (await waitFor(REFRESH)).answer(503);
+    expect(await Promise.all(requests)).toEqual([503, 503]);
+    release();
+    expect(window.location.href).toBe('/vault');
+    const again = axios.post('/api/a/');
+    (await waitFor(REFRESH, 1)).answer(200, { access: FRESH });
+    expect((await again).status).toBe(200);
+  });
+
   describe('on a page that is kept after its session ended', () => {
     let release;
     beforeEach(async () => {

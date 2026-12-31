@@ -129,10 +129,14 @@ const subscribeTokenRefresh = (callback) => {
   refreshSubscribers.push(callback);
 };
 
-const onTokenRefreshed = (newAccessToken) => {
-  refreshSubscribers.forEach((callback) => callback(newAccessToken));
+const onTokenRefreshed = (newAccessToken, outage) => {
+  refreshSubscribers.forEach((callback) => callback(newAccessToken, outage));
   refreshSubscribers = [];
 };
+
+/** Whether a refresh failed without an answer about the session: trying again may work. */
+const isOutage = (error) => error?.name === 'AbortError' || (axios.isAxiosError(error)
+  && (!error.response || error.response.status === 429 || error.response.status >= 500));
 
 const refreshAccessToken = async () => {
   // Read before any wait: a token stored later is from another sign-in, and must
@@ -157,6 +161,7 @@ const refreshAccessToken = async () => {
   // of an existing legacy session it keeps refresh working.
   if (USE_COOKIE_AUTH) {
     const isCookieSession = Boolean(getInMemoryAccessToken());
+    let failure = new Error('Cookie session could not be refreshed');
     try {
       const access = await refreshAccessTokenViaCookie(endedSession());
       if (access) return access;
@@ -164,11 +169,11 @@ const refreshAccessToken = async () => {
       // Fall through to the legacy refresh below if available.
     } catch (err) {
       if (err instanceof SessionChangedError) throw err;
-      /* otherwise fall through to legacy */
+      failure = err; // otherwise fall through to legacy
     }
     // A cookie sign-in clears localStorage, so a token there now is from a
     // later sign-in in another tab, perhaps to another account.
-    if (isCookieSession) throw new Error('Cookie session could not be refreshed');
+    if (isCookieSession) throw failure;
     // No cookie path succeeded. The legacy refresh-token may still
     // be in localStorage from a pre-flag session — try it.
   }
@@ -346,10 +351,10 @@ axios.interceptors.response.use(
       if (isRefreshing) {
         // Wait for token refresh to complete
         return new Promise((resolve, reject) => {
-          subscribeTokenRefresh((newAccessToken) => {
+          subscribeTokenRefresh((newAccessToken, outage) => {
             if (!newAccessToken) {
               originalRequest._noAuthRedirect = true;
-              reject(error);
+              reject(outage || error);
               return;
             }
             originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
@@ -375,12 +380,13 @@ axios.interceptors.response.use(
           // This 401 is the old session's: ApiService.handleError must not act on it.
           // A caller that set `_noAuthRedirect` keeps its page and shows the error.
           originalRequest._noAuthRedirect = true;
-          onTokenRefreshed(null);
-          // A visitor who was not signed in sent no token, and has no session to leave.
-          if (isPageKept() && !(refreshError instanceof SessionChangedError) && originalRequest.headers.Authorization) {
-            leaveWhenReleased(originalRequest.headers.Authorization, () => { window.location.href = '/'; });
+          // After an outage the session may still be good: the caller gets that error, not the 401.
+          const outage = isOutage(refreshError) ? refreshError : undefined;
+          onTokenRefreshed(null, outage);
+          if (!(refreshError instanceof SessionChangedError)) {
+            leaveWhenReleased(originalRequest.headers.Authorization, !outage);
           }
-          return Promise.reject(error);
+          return Promise.reject(outage || error);
         }
         // Refresh failed → drop local auth state and redirect to
         // login. In cookie mode we deliberately DO NOT call
