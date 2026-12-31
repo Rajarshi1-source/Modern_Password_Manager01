@@ -74,6 +74,10 @@ def check_expired_deaddrops():
     total_count = expired.count()
     batch = list(expired.order_by('expires_at')[:EXPIRE_BATCH_SIZE])
 
+    # Nobody can collect these any more. All at once, so that neither the batch cap
+    # nor a notice that cannot be queued keeps a secret stored.
+    DeadDrop.erase_secrets(expired)
+
     expired_count = 0
     for dead_drop in batch:
         # `batch` is a snapshot read before this loop started, and can be
@@ -99,9 +103,6 @@ def check_expired_deaddrops():
                 # Collected, cancelled, reactivated, or otherwise changed
                 # underneath us since the batch was read -- leave it alone.
                 continue
-
-            # Nobody can collect it any more, so erasing does not wait for the notice.
-            current.erase_secret()
 
             # Publish BEFORE marking expired, not after -- and catch a
             # publish failure per row rather than let it abort the rest of

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { AxiosError } from 'axios';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { AuthProvider, useAuth } from './useAuth';
-import ApiService from '../services/api';
+import ApiService, { api } from '../services/api';
+import { keepPage } from '../utils/keepPage';
 
 const REFRESH_URL = '/api/auth/token/refresh/';
 const realAdapter = axios.defaults.adapter;
@@ -148,6 +149,47 @@ it.each([
   expect(window.location.href).toBe('/vault');
   const bodies = axios.defaults.adapter.mock.calls.map(([c]) => c).filter((c) => c.url.includes('/collect/'));
   expect(bodies.map((c) => c.data)).toEqual(Array(status === 200 ? 2 : 1).fill('{"access_code":"code"}'));
+});
+
+it('a background request leaves the page only when nothing on it would be lost', async () => {
+  const viaAxios = () => axios.post('/api/analytics/events/');
+  const viaApi = () => ApiService.mesh.listDeadDrops();
+  const pageAfter = async (send) => {
+    signIn('old');
+    refresh = undefined;
+    const answered = send().catch((err) => err);
+    if (send === viaAxios) {
+      await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+      refresh(500);
+    }
+    await answered;
+    const { href } = window.location;
+    window.location.href = '/vault';
+    window.location.pathname = '/vault';
+    return href;
+  };
+  window.location.pathname = '/vault';
+  api.defaults.adapter = axios.defaults.adapter; // it copied the real one when it was made
+
+  const release = keepPage();
+  expect(await pageAfter(viaAxios)).toBe('/vault');
+  expect(await pageAfter(viaApi)).toBe('/vault');
+  expect(stored()).toEqual(['old-access', 'old-refresh']);
+  release();
+  expect(await pageAfter(viaAxios)).toBe('/');
+  expect(await pageAfter(viaApi)).toBe('/login');
+  api.defaults.adapter = realAdapter;
+});
+
+it('a refresh without an answer ends in time and keeps the stored session', async () => {
+  const adapter = axios.defaults.adapter;
+  axios.defaults.adapter = vi.fn((config) => (config.url === REFRESH_URL
+    ? Promise.reject(new AxiosError('timeout', 'ECONNABORTED', config)) : adapter(config)));
+  const err = await ApiService.mesh.collect('drop-1', { access_code: 'code' }).catch((e) => e);
+  expect(err.response.status).toBe(401);
+  expect(stored()).toEqual(['old-access', 'old-refresh']);
+  const sent = axios.defaults.adapter.mock.calls.map(([c]) => c).find((c) => c.url === REFRESH_URL);
+  expect(sent.timeout).toBe(30000);
 });
 
 it('restoreSession signs in with tokens stored after the page loaded, without a reload', async () => {

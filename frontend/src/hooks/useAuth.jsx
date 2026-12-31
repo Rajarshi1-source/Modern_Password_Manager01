@@ -50,6 +50,7 @@ import {
   clearAccessToken,
 } from '../services/tokenStore';
 import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
+import { isPageKept } from '../utils/keepPage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -181,7 +182,7 @@ const refreshAccessToken = async () => {
   try {
     const response = await axios.post('/api/auth/token/refresh/', {
       refresh: refreshToken
-    });
+    }, { timeout: 30000 }); // requests wait for it, and the page waits for them
 
     const { access, refresh: newRefreshToken } = response.data;
 
@@ -195,8 +196,8 @@ const refreshAccessToken = async () => {
     return access;
   } catch (error) {
     if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
-    // Refresh token invalid or expired
-    storage.clearAll();
+    // Refresh token invalid or expired. No answer says nothing about it.
+    if (error.response) storage.clearAll();
     throw error;
   }
 };
@@ -354,7 +355,7 @@ axios.interceptors.response.use(
         return axios(originalRequest);
       } catch (refreshError) {
         isRefreshing = false;
-        if (refreshError instanceof SessionChangedError || originalRequest._noAuthRedirect) {
+        if (refreshError instanceof SessionChangedError || originalRequest._noAuthRedirect || isPageKept()) {
           // Only the requests that waited fail; the session signed in now stays.
           // This 401 is the old session's: ApiService.handleError must not act on it.
           // A caller that set `_noAuthRedirect` keeps its page and shows the error.

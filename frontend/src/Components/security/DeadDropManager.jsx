@@ -12,6 +12,7 @@ import './DeadDropManager.css';
 import ApiService, { SESSION_ENDED } from '../../services/api';
 import { sealDeadDrop } from '../../services/deadDropCrypto';
 import { authHeader } from '../../utils/authHeader';
+import { keepPage } from '../../utils/keepPage';
 import { copySecret } from '../../utils/secureClipboard';
 
 const API_BASE = '/api/mesh';
@@ -195,6 +196,8 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
     const [error, setError] = useState('');
     const [link, setLink] = useState('');
     const [formData, setFormData] = useState({ title: '', secret: '', place: '', expires_in_hours: 168 });
+
+    useEffect(keepPage, []);
 
     const handleSubmit = async (event) => {
         event.preventDefault();
