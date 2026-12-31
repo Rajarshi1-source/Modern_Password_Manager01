@@ -9,7 +9,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import './DeadDropManager.css';
-import ApiService from '../../services/api';
+import ApiService, { SESSION_ENDED } from '../../services/api';
 import { sealDeadDrop } from '../../services/deadDropCrypto';
 import { authHeader } from '../../utils/authHeader';
 import { copySecret } from '../../utils/secureClipboard';
@@ -211,7 +211,7 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
             setFormData({ ...formData, secret: '', place: '' });
             setLink(`${window.location.origin}/security/mesh/collect/${data.dead_drop.id}#${linkKey}`);
         } catch (err) {
-            const answer = err.response?.data;
+            const answer = err.response?.status === 401 ? [SESSION_ENDED] : err.response?.data;
             setError(answer ? Object.values(answer).flat().join(' ') : 'Could not create the dead drop. Try again.');
         } finally {
             setCreating(false);
@@ -388,8 +388,8 @@ const DeadDropDetailModal = ({ drop, onClose, onUpdate }) => {
                     {!drop.is_client_sealed && (
                         <div className="warning-box">
                             ⚠️ This drop was made before secrets were encrypted on your device, so our server
-                            could read it. It can no longer be opened. Change the password it contained,
-                            then cancel the drop to erase it.
+                            could read it. It can no longer be opened. Change the password it contained.
+                            {drop.is_active && ' Then cancel the drop to erase it.'}
                         </div>
                     )}
                 </div>

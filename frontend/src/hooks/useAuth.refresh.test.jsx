@@ -135,6 +135,21 @@ describe('a token refresh that outlives its session', () => {
   });
 });
 
+it.each([
+  ['refreshes an expired token and sends the request again', 200, { access: 'new-access' }],
+  ['keeps the page when the session cannot be refreshed', 401, undefined],
+])('a dead drop request %s', async (_name, status, data) => {
+  refresh = undefined;
+  const answered = ApiService.mesh.collect('drop-1', { access_code: 'code' })
+    .then((response) => response, (err) => err.response);
+  await vi.waitFor(() => expect(refresh).toBeTypeOf('function'));
+  refresh(status, data);
+  expect((await answered).status).toBe(status);
+  expect(window.location.href).toBe('/vault');
+  const bodies = axios.defaults.adapter.mock.calls.map(([c]) => c).filter((c) => c.url.includes('/collect/'));
+  expect(bodies.map((c) => c.data)).toEqual(Array(status === 200 ? 2 : 1).fill('{"access_code":"code"}'));
+});
+
 it('restoreSession signs in with tokens stored after the page loaded, without a reload', async () => {
   localStorage.clear();
   const wrapper = ({ children }) => <AuthProvider>{children}</AuthProvider>;

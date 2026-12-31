@@ -112,6 +112,17 @@ api.interceptors.response.use(
   }
 );
 
+// For pages holding what a reload would lose. `api` reloads on any 401; the global
+// axios instance refreshes an expired token first and retries (hooks/useAuth.jsx),
+// and with `_noAuthRedirect` it leaves a session it cannot refresh to the page.
+const postKeepingPage = (url, data) => axios.post(url, data, {
+  baseURL: api.defaults.baseURL,
+  timeout: API_TIMEOUT_MS,
+  headers: authHeader(),
+  _noAuthRedirect: true,
+});
+export const SESSION_ENDED = 'Your session has ended. Keep this page open, sign in again in another tab, then try again here.';
+
 // API endpoints
 const ApiService = {
   // Initialize device fingerprint (call this on app startup)
@@ -263,10 +274,10 @@ const ApiService = {
   // Dead Drop Mesh (BLE mesh + Shamir fragments + location verification)
   mesh: {
     listDeadDrops: () => api.get('/api/mesh/deaddrops/'),
-    createDeadDrop: (data) => api.post('/api/mesh/deaddrops/', data),
+    createDeadDrop: (data) => postKeepingPage('/api/mesh/deaddrops/', data),
     getDeadDrop: (dropId) => api.get(`/api/mesh/deaddrops/${dropId}/`),
     distribute: (dropId, data) => api.post(`/api/mesh/deaddrops/${dropId}/distribute/`, data || {}),
-    collect: (dropId, data) => api.post(`/api/mesh/deaddrops/${dropId}/collect/`, data),
+    collect: (dropId, data) => postKeepingPage(`/api/mesh/deaddrops/${dropId}/collect/`, data),
     rebalance: (dropId) => api.post(`/api/mesh/deaddrops/${dropId}/rebalance/`),
     health: (dropId) => api.get(`/api/mesh/deaddrops/${dropId}/health/`),
     cancelDeadDrop: (dropId) => api.post(`/api/mesh/deaddrops/${dropId}/cancel/`),
