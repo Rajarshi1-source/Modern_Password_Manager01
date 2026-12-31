@@ -377,6 +377,25 @@ describe('a cookie refresh', () => {
     });
   });
 
+  it('for another account does not answer for an OAuth sign-in that keeps the page', async () => {
+    const adapter = axios.defaults.adapter;
+    const profiles = []; // the token of each profile request
+    axios.defaults.adapter = (config) => {
+      if (config.url === '/api/auth/me/') profiles.push(config.headers.Authorization);
+      return adapter(config);
+    };
+    const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+    (await waitFor(REFRESH)).answer(200, { access: OLD }); // its profile is answered with a 401
+    await until(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.isAuthenticated).toBe(false);
+
+    localStorage.setItem('accessToken', jwt(2, 'oauth'));
+    act(() => result.current.restoreSession());
+    (await waitFor(REFRESH, 1)).answer(200, { access: FRESH });
+    await until(() => expect(result.current.isAuthenticated).toBe(true));
+    expect(profiles).toEqual([`Bearer ${OLD}`, `Bearer ${jwt(2, 'oauth')}`]);
+  });
+
   it('for another account is refused by a tab signed in through OAuth', async () => {
     store.clearAccessToken();
     localStorage.setItem('token', OLD);

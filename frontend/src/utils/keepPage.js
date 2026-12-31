@@ -1,3 +1,4 @@
+import { AxiosError } from 'axios';
 import { userIdOf } from '../services/cookieAuthService';
 import { authHeader } from './authHeader';
 
@@ -41,5 +42,16 @@ export const leaveWhenReleased = (authorization, isOver) => {
 /** The header of that session, for comparing accounts, or undefined. */
 export const endedSession = () => ended?.authorization;
 
-/** The same account has a new token: the page goes on as usual. */
-export const resumeSession = () => { ended = null; };
+/** For request interceptors, once the Authorization header is set: the page goes on as
+ *  usual when its account signs in again, and sends nothing as another one that did. */
+export const checkAccount = (config) => {
+  const current = config.headers.Authorization;
+  if (!ended || !current || current === ended.authorization) return;
+  if (userIdOf(current) !== userIdOf(ended.authorization)) {
+    config._retry = true; // no refresh: it would be the other account's
+    config._noAuthRedirect = true;
+    throw new AxiosError('Another account signed in',
+      'ERR_BAD_REQUEST', config, null, { status: 401, data: {}, headers: {}, config });
+  }
+  ended = null;
+};

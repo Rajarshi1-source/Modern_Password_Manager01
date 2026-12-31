@@ -3,7 +3,7 @@ import DeviceFingerprint from '../utils/deviceFingerprint';
 import { attachGeolocationInterceptor } from './geolocation';
 import { authHeader } from '../utils/authHeader';
 import { clearTokensOfEndedSession } from '../utils/authStorage';
-import { isPageKept, leaveWhenReleased } from '../utils/keepPage';
+import { checkAccount, isPageKept, leaveWhenReleased } from '../utils/keepPage';
 
 // `x || '30000'` alone has a real gap: the STRING '0' is truthy, so
 // VITE_API_TIMEOUT=0 would survive that fallback and parse to the number 0 --
@@ -66,6 +66,7 @@ api.interceptors.request.use(async (config) => {
   if (auth.Authorization) {
     // Add authentication token
     config.headers.Authorization = auth.Authorization;
+    checkAccount(config);
 
     // Add device fingerprint for security tracking
     try {

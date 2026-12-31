@@ -50,7 +50,7 @@ import {
   clearAccessToken,
 } from '../services/tokenStore';
 import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
-import { endedSession, isPageKept, leaveWhenReleased, resumeSession } from '../utils/keepPage';
+import { checkAccount, endedSession, isPageKept, leaveWhenReleased } from '../utils/keepPage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -245,20 +245,7 @@ axios.interceptors.request.use(
       config.headers.Authorization = `Bearer ${accessToken}`;
     }
 
-    // A page kept after its session ended (utils/keepPage.js) goes on when its account
-    // signs in again, and sends nothing as another one that signed in.
-    const ended = endedSession();
-    const current = config.headers.Authorization;
-    if (ended && current && current !== ended) {
-      if (userIdOf(current) !== userIdOf(ended)) {
-        config._retry = true; // no refresh: it would be the other account's
-        config._noAuthRedirect = true;
-        return Promise.reject(new axios.AxiosError('Another account signed in',
-          'ERR_BAD_REQUEST', config, null, { status: 401, data: {}, headers: {}, config }));
-      }
-      resumeSession();
-    }
-
+    checkAccount(config);
     return config;
   },
   (error) => Promise.reject(error)
@@ -433,6 +420,7 @@ export const AuthProvider = ({ children }) => {
 
   // Signs in with stored tokens as a reload would, but keeps the page's memory.
   const restoreSession = useCallback(() => {
+    clearAccessToken(); // a cookie sign-in's, perhaps to another account; a reload drops it too
     setIsLoading(true);
     setSessionStarts((count) => count + 1);
   }, []);
