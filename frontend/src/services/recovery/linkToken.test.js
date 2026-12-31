@@ -14,7 +14,7 @@ const openAt = (url) => {
 afterEach(() => window.history.replaceState(null, '', '/'));
 
 describe('captureLinkToken', () => {
-  it.each(['/recovery/guardian-approve', '/recovery/guardian-invite', DROP])(
+  it.each(['/recovery/guardian-approve', '/recovery/guardian-invite', DROP, `${DROP}/`])(
     'moves the token from %s into memory and off the address bar', (path) => {
       openAt(`${path}#${TOKEN}`);
       expect(linkToken()).toBe(TOKEN);

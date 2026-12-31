@@ -218,6 +218,13 @@ class DeadDrop(models.Model):
         self.secret_hash = ''
         self.save()
         self.fragments.update(encrypted_fragment=b'', fragment_hash='', is_available=False)
+    
+    @staticmethod
+    def erase_secrets(drops):
+        """As erase_secret(), for a whole queryset."""
+        DeadDropFragment.objects.filter(dead_drop__in=drops).update(
+            encrypted_fragment=b'', fragment_hash='', is_available=False)
+        drops.update(encrypted_secret=b'', secret_hash='')
 
 
 # =============================================================================

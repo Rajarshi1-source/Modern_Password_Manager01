@@ -5,11 +5,12 @@
  * person presses the button. It is opened here with the key from the link.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import './CollectFragments.css';
 import ApiService, { SESSION_ENDED } from '../../services/api';
 import { accessCodeFor, openDeadDrop } from '../../services/deadDropCrypto';
 import { linkToken } from '../../services/recovery/linkToken';
+import { keepPage } from '../../utils/keepPage';
 import { copySecret } from '../../utils/secureClipboard';
 
 const CollectFragments = ({ deadDropId, onCancel }) => {
@@ -17,6 +18,8 @@ const CollectFragments = ({ deadDropId, onCancel }) => {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [opened, setOpened] = useState(null);
+
+    useEffect(() => (linkKey ? keepPage() : undefined), [linkKey]);
 
     const collect = async () => {
         setBusy(true);

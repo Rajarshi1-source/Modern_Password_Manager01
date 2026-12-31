@@ -6,7 +6,7 @@
  * window.location. main.jsx imports it first because both read the location
  * while they start, and these routes load lazily, after them.
  */
-const LINK_PATH = /^\/(recovery\/guardian-(approve|invite)|security\/mesh\/collect\/[0-9a-f-]{36})$/;
+const LINK_PATH = /^\/(recovery\/guardian-(approve|invite)|security\/mesh\/collect\/[0-9a-f-]{36})\/?$/;
 // secrets.token_urlsafe(32) on the server. Other fragments are ordinary anchors,
 // such as the app's skip link.
 const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;

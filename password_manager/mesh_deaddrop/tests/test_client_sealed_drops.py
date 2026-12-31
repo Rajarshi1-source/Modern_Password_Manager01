@@ -236,10 +236,15 @@ class EraseTests(SealedDropTestCase):
             self.assertEqual(drop.status, 'expired')
 
     @patch('mesh_deaddrop.tasks.deaddrop_tasks.notify_owner_deaddrop_expired.delay', side_effect=OSError)
-    def test_expiry_erases_when_the_notice_cannot_be_queued(self, _notify):
-        for drop in (self.new_drop(), self.old_drop()):
-            DeadDrop.objects.filter(id=drop.id).update(expires_at=timezone.now() - timedelta(seconds=1))
-            check_expired_deaddrops()
+    @patch('mesh_deaddrop.tasks.deaddrop_tasks.EXPIRE_BATCH_SIZE', 1)
+    def test_expiry_erases_all_when_the_notice_cannot_be_queued(self, _notify):
+        drops = [self.new_drop(), self.old_drop(), self.new_drop()]
+        DeadDrop.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        still_open = self.new_drop()
+        check_expired_deaddrops()
+        still_open.refresh_from_db()
+        self.assertEqual(bytes(still_open.encrypted_secret), self.sealed)
+        for drop in drops:
             drop.refresh_from_db()
             self.assertEqual((bytes(drop.encrypted_secret), drop.secret_hash), (b'', ''))
             self.assertFalse(drop.fragments.exclude(encrypted_fragment=b'').exists())
