@@ -402,7 +402,14 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  
+  const [sessionStarts, setSessionStarts] = useState(0);
+
+  // Signs in with stored tokens as a reload would, but keeps the page's memory.
+  const restoreSession = useCallback(() => {
+    setIsLoading(true);
+    setSessionStarts((count) => count + 1);
+  }, []);
+
   // Initialize auth state on mount. Two-tier flow:
   //
   // 1. Cookie mode (VITE_USE_COOKIE_AUTH=true):
@@ -546,7 +553,7 @@ export const AuthProvider = ({ children }) => {
 
     initAuth();
     return () => { cancelled = true; };
-  }, []);
+  }, [sessionStarts]);
   
   /**
    * Login with email and password
@@ -770,6 +777,7 @@ export const AuthProvider = ({ children }) => {
     logout,
     refreshToken,
     updateUser,
+    restoreSession,
     // Utility methods
     getAccessToken,
     // In cookie mode the refresh token lives in an HttpOnly cookie

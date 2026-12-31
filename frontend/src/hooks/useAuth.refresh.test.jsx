@@ -134,3 +134,18 @@ describe('a token refresh that outlives its session', () => {
       .not.toContain('/api/auth/token/blacklist/');
   });
 });
+
+it('restoreSession signs in with tokens stored after the page loaded, without a reload', async () => {
+  localStorage.clear();
+  const wrapper = ({ children }) => <AuthProvider>{children}</AuthProvider>;
+  const { result } = renderHook(() => useAuth(), { wrapper });
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.isAuthenticated).toBe(false);
+
+  signIn('social');
+  act(() => result.current.restoreSession());
+  expect(result.current.isLoading).toBe(true);
+  await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+  expect(result.current.isLoading).toBe(false);
+  expect(window.location.href).toBe('/vault');
+});

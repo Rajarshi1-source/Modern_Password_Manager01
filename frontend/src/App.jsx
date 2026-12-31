@@ -18,6 +18,7 @@ import { clearStoredUser } from './utils/userStorage';
 import { clearTokensOfEndedSession, setSessionToken } from './utils/authStorage';
 import toast, { Toaster } from 'react-hot-toast';
 import oauthService from './services/oauthService';
+import { linkToken } from './services/recovery/linkToken';
 import SessionMonitor from './Components/security/SessionMonitor';
 import { errorTracker } from './services/errorTracker';
 import analyticsService from './services/analyticsService';
@@ -1105,7 +1106,7 @@ const isSafeBearerToken = (token) => {
 
 function App() {
   // JWT Authentication Hook
-  const { user, isAuthenticated, isLoading: authLoading, login, logout: authLogout, getAccessToken } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, login, logout: authLogout, getAccessToken, restoreSession } = useAuth();
 
   // The vault item list now lives in VaultContext (single source of truth);
   // the /vault list is rendered by <VaultItemsSection/>. This component keeps
@@ -1497,7 +1498,9 @@ function App() {
         }
 
         setError(null);
-        window.location.assign('/');
+        // A page opened from a link holds the link's key only in memory.
+        if (linkToken()) restoreSession();
+        else window.location.assign('/');
         return;
       }
 
@@ -1777,7 +1780,7 @@ function App() {
     // path; even though it is itself a useCallback with stable
     // identity (deps=[]), include it here to satisfy
     // react-hooks/exhaustive-deps without disabling the lint rule.
-  }, [login, setError, fetchVaultItems]);
+  }, [login, restoreSession, setError, fetchVaultItems]);
 
   const handleSignup = useCallback(async (signupData) => {
     // OAuth path — the social provider has already produced tokens. Reuse

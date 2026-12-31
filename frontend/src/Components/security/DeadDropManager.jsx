@@ -233,7 +233,8 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
             >
                 <div className="modal-header">
                     <h2>📡 {link ? 'Send This Link' : 'Create Dead Drop'}</h2>
-                    <button className="close-btn" onClick={link ? onCreated : onClose}>×</button>
+                    {/* Only this window has the key, so it stays open until the link is shown. */}
+                    <button className="close-btn" onClick={link ? onCreated : onClose} disabled={creating}>×</button>
                 </div>
 
                 {link ? (
