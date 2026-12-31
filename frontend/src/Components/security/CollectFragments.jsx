@@ -41,7 +41,8 @@ const CollectFragments = ({ deadDropId, onCancel }) => {
     return (
         <div className="collect-fragments">
             <div className="collect-header">
-                <button className="back-btn" onClick={onCancel}>← Back</button>
+                {/* The answer comes once, so the page must still be here to show it. */}
+                <button className="back-btn" onClick={onCancel} disabled={busy}>← Back</button>
                 <h2>📥 Open Dead Drop</h2>
             </div>
 

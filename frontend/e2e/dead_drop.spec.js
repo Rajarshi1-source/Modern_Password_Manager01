@@ -13,6 +13,21 @@ const PLACE = 'behind-the-canary-fountain';
 // The vault unlock prompt opens over any page after a load.
 const dismissUnlock = (page) => page.getByRole('button', { name: 'Later' }).click({ timeout: 5000 }).catch(() => {});
 
+const createDrop = async (page) => {
+  await page.getByRole('button', { name: '+ Create Dead Drop' }).click();
+  await page.getByLabel(/^Title/).fill('For Sam');
+  await page.getByLabel('Secret Data').fill(SECRET);
+  await page.getByLabel(/^Place or note/).fill(PLACE);
+  // Closing now would lose the only copy of the key.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/mesh/deaddrops/', async (route) => { await held; await route.continue(); });
+  await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
+  await expect(page.getByRole('button', { name: '×' })).toBeDisabled();
+  release();
+  return page.getByLabel('Link for the recipient').inputValue();
+};
+
 test('a dead drop is opened once and the server never sees the secret or the key', async ({ browser }) => {
   test.setTimeout(150000);
   const canaries = [SECRET, PLACE];
@@ -33,12 +48,7 @@ test('a dead drop is opened once and the server never sees the secret or the key
   const owner = await newPage();
   await signupAndLogin(owner, { baseUrl, emailPrefix: 'drop-owner' });
   await navigateInApp(owner, '/security/mesh');
-  await owner.getByRole('button', { name: '+ Create Dead Drop' }).click();
-  await owner.getByLabel(/^Title/).fill('For Sam');
-  await owner.getByLabel('Secret Data').fill(SECRET);
-  await owner.getByLabel(/^Place or note/).fill(PLACE);
-  await owner.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
-  const link = await owner.getByLabel('Link for the recipient').inputValue();
+  const link = await createDrop(owner);
   const key = link.split('#')[1];
   expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
   canaries.push(key);
@@ -74,4 +84,36 @@ test('a dead drop is opened once and the server never sees the secret or the key
       expect(everything.includes(form), `leaked: ${form}`).toBe(false);
     }
   }
+});
+
+test('a social sign-in on the link page keeps the link', async ({ browser }) => {
+  const owner = await (await browser.newContext()).newPage();
+  await signupAndLogin(owner, { baseUrl, emailPrefix: 'drop-social' });
+  const tokens = await owner.evaluate(() => ({
+    access: localStorage.getItem('accessToken'), refresh: localStorage.getItem('refreshToken') }));
+  await navigateInApp(owner, '/security/mesh');
+  const link = await createDrop(owner);
+
+  // The popup answers with the tokens of a real session, as /auth/callback does.
+  const context = await browser.newContext();
+  await context.route('**/api/auth/oauth/google/**', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<script>opener.postMessage({ type: 'oauth_success', tokens: ${JSON.stringify(tokens)} }, location.origin)</script>`,
+  }));
+  const page = await context.newPage();
+  const sent = [];
+  page.on('request', (request) => sent.push(request.url(), request.postData() || ''));
+  await page.goto(link);
+  await page.getByRole('button', { name: /google/i }).click();
+  await dismissUnlock(page);
+
+  // While the server has not answered, nothing may close the page that waits for it.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/collect/', async (route) => { await held; await route.continue(); });
+  await page.getByRole('button', { name: '🔓 Open Dead Drop' }).click();
+  await expect(page.getByRole('button', { name: '← Back' })).toBeDisabled();
+  release();
+  await expect(page.getByTestId('deaddrop-secret')).toHaveText(SECRET);
+  expect(sent.join('\n')).not.toContain(link.split('#')[1]);
 });
