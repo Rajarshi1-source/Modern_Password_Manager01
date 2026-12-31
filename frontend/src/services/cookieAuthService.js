@@ -122,7 +122,10 @@ export async function loginWithCookie({ username, password, legacy_password }) {
  *
  * Returns `null` if the refresh cookie is missing or expired, or now
  * belongs to another account (signed in to in another tab) — the
- * caller should treat that as "logged out". Does not throw on
+ * caller should treat that as "logged out". The refused access token
+ * stays until the caller clears it: a page that stays open
+ * (utils/keepPage.js) still belongs to that account, so a later refresh
+ * must not take the cookie of another one. Does not throw on
  * 401 (the expected unauthenticated path). Throws SessionChangedError
  * if this tab's session ended meanwhile.
  *
@@ -164,7 +167,6 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
     const { access } = resp.data || {};
     // This tab shows, and holds the vault key of, the account it signed in to.
     if (!access || (userId && userIdOf(access) !== userId)) {
-      setAccessToken(null);
       isOthersCookie = Boolean(access);
       if (access && isCookieSession) refuseCookie();
       return null;
@@ -179,7 +181,6 @@ export async function refreshAccessTokenViaCookie(current = authHeader().Authori
     if (status === 401) {
       // Backend already cleared the cookie if it was malformed; the
       // user is logged out.
-      setAccessToken(null);
       isOthersCookie = false;
       return null;
     }

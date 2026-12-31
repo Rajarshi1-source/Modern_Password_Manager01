@@ -6,7 +6,7 @@
  * only into the link the owner sends (services/deadDropCrypto.js).
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import './DeadDropManager.css';
 import ApiService, { SESSION_ENDED } from '../../services/api';
@@ -197,6 +197,10 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
     const [link, setLink] = useState('');
     const [formData, setFormData] = useState({ title: '', secret: '', place: '', expires_in_hours: 168 });
 
+    // What was sent for the form as it is now. If the answer is lost, the server may have
+    // the drop already: trying again sends the same, and gets that drop.
+    const sealedForm = useRef({});
+
     useEffect(keepPage, []);
 
     const handleSubmit = async (event) => {
@@ -204,13 +208,17 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
         setCreating(true);
         setError('');
         try {
-            const { linkKey, accessCode, sealedSecret } = await sealDeadDrop(formData);
+            if (sealedForm.current.form !== formData) {
+                sealedForm.current = { form: formData, ...await sealDeadDrop(formData) };
+            }
+            const { linkKey, accessCode, sealedSecret } = sealedForm.current;
             const { data } = await ApiService.mesh.createDeadDrop({
                 title: formData.title,
                 sealed_secret: sealedSecret,
                 access_code: accessCode,
                 expires_in_hours: formData.expires_in_hours
             });
+            sealedForm.current = {};
             setFormData({ ...formData, secret: '', place: '' });
             setLink(`${window.location.origin}/security/mesh/collect/${data.dead_drop.id}#${linkKey}`);
         } catch (err) {

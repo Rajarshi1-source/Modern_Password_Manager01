@@ -50,7 +50,7 @@ import {
   clearAccessToken,
 } from '../services/tokenStore';
 import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
-import { isPageKept } from '../utils/keepPage';
+import { isPageKept, leaveWhenReleased } from '../utils/keepPage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -196,8 +196,9 @@ const refreshAccessToken = async () => {
     return access;
   } catch (error) {
     if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
-    // Refresh token invalid or expired. No answer says nothing about it.
-    if (error.response) storage.clearAll();
+    // Refresh token invalid or expired. Any other failure (no answer, 429, 5xx)
+    // says nothing about it.
+    if (error.response?.status === 401) storage.clearAll();
     throw error;
   }
 };
@@ -361,6 +362,10 @@ axios.interceptors.response.use(
           // A caller that set `_noAuthRedirect` keeps its page and shows the error.
           originalRequest._noAuthRedirect = true;
           onTokenRefreshed(null);
+          // A visitor who was not signed in sent no token, and has no session to leave.
+          if (isPageKept() && !(refreshError instanceof SessionChangedError) && originalRequest.headers.Authorization) {
+            leaveWhenReleased(() => { window.location.href = '/'; });
+          }
           return Promise.reject(error);
         }
         // Refresh failed → drop local auth state and redirect to
