@@ -21,10 +21,17 @@ const createDrop = async (page) => {
   // Closing now would lose the only copy of the key.
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  await page.route('**/api/mesh/deaddrops/', async (route) => { await held; await route.continue(); });
+  // The server creates the drop, but its answer is lost.
+  await page.route('**/api/mesh/deaddrops/', async (route) => {
+    await held;
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
   await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
   await expect(page.getByRole('button', { name: '×' })).toBeDisabled();
   release();
+  await expect(page.getByRole('alert')).toContainText('Try again');
+  await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
   return page.getByLabel('Link for the recipient').inputValue();
 };
 
@@ -53,7 +60,9 @@ test('a dead drop is opened once and the server never sees the secret or the key
   expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
   canaries.push(key);
   expect(Object.keys(bodies[0]).sort()).toEqual(['access_code', 'expires_in_hours', 'sealed_secret', 'title']);
+  expect(bodies[1]).toEqual(bodies[0]);
   await owner.getByRole('button', { name: 'Done' }).click();
+  // Exactly one: the second request got the drop of the first.
   await expect(owner.getByRole('heading', { name: 'For Sam' })).toBeVisible();
 
   // The recipient opens the link signed out, and signs in on that page.

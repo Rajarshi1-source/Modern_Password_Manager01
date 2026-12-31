@@ -116,12 +116,20 @@ class DeadDropCreateSerializer(serializers.ModelSerializer):
         return data
     
     def create(self, validated_data):
+        sealed = {
+            'owner': self.context['request'].user,
+            'encrypted_secret': validated_data['sealed_secret'],
+            'encryption_algorithm': DeadDrop.CLIENT_SEALED,
+            'access_code_hash': hash_access_code(validated_data['access_code']),
+        }
+        # Sent again because the answer was lost: the same drop, not a second one.
+        existing = DeadDrop.objects.filter(
+            **sealed, is_active=True, expires_at__gt=timezone.now()).first()
+        if existing:
+            return existing
         return DeadDrop.objects.create(
-            owner=self.context['request'].user,
+            **sealed,
             title=validated_data['title'],
-            encrypted_secret=validated_data['sealed_secret'],
-            encryption_algorithm=DeadDrop.CLIENT_SEALED,
-            access_code_hash=hash_access_code(validated_data['access_code']),
             expires_at=timezone.now() + timedelta(hours=validated_data['expires_in_hours']),
             require_ble_verification=False,
             status='active',

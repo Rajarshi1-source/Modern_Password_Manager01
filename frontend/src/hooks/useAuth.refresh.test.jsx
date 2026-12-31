@@ -155,7 +155,6 @@ it('a background request leaves the page only when nothing on it would be lost',
   const viaAxios = () => axios.post('/api/analytics/events/');
   const viaApi = () => ApiService.mesh.listDeadDrops();
   const pageAfter = async (send) => {
-    signIn('old');
     refresh = undefined;
     const answered = send().catch((err) => err);
     if (send === viaAxios) {
@@ -175,10 +174,22 @@ it('a background request leaves the page only when nothing on it would be lost',
   expect(await pageAfter(viaAxios)).toBe('/vault');
   expect(await pageAfter(viaApi)).toBe('/vault');
   expect(stored()).toEqual(['old-access', 'old-refresh']);
-  release();
+  release(); // the page that was kept is left now
+  expect(window.location.href).toBe('/');
+  window.location.href = '/vault';
   expect(await pageAfter(viaAxios)).toBe('/');
+  signIn('old');
   expect(await pageAfter(viaApi)).toBe('/login');
   api.defaults.adapter = realAdapter;
+});
+
+it('a visitor without a session is not sent away when the page is released', async () => {
+  localStorage.clear();
+  axios.defaults.adapter = vi.fn((config) => answer(config, 401));
+  const release = keepPage();
+  await ApiService.mesh.collect('drop-1', { access_code: 'code' }).catch((err) => err);
+  release();
+  expect(window.location.href).toBe('/vault');
 });
 
 it('a refresh without an answer ends in time and keeps the stored session', async () => {

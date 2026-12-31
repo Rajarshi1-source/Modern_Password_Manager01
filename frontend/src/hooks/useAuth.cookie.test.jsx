@@ -197,6 +197,35 @@ describe('a cookie refresh', () => {
     expect(sent.map((r) => r.url)).toEqual([REFRESH]); // the other session is not signed out
   });
 
+  describe('on a page that is kept after its session ended', () => {
+    let release;
+    beforeEach(async () => {
+      release = (await import('../utils/keepPage')).keepPage();
+      const request = axios.post('/api/a/').catch((err) => err.response.status);
+      (await waitFor(REFRESH)).answer(401);
+      expect(await request).toBe(401);
+      expect(window.location.href).toBe('/vault');
+    });
+
+    it('never goes on as another account', async () => {
+      localStorage.setItem('accessToken', 'oauth-access'); // another tab's
+      localStorage.setItem('refreshToken', 'oauth-refresh');
+      const request = axios.post('/api/a/').catch((err) => err.response.status);
+      (await waitFor(REFRESH, 1)).answer(200, { access: jwt(2, 'other') });
+      expect(await request).toBe(401);
+      expect(await axios.post('/api/a/').catch((err) => err.response.status)).toBe(401);
+      expect(window.location.href).toBe('/vault');
+      release();
+      expect(window.location.href).toBe('/');
+    });
+
+    it('goes on once the same account signs in again', async () => {
+      const request = axios.post('/api/a/');
+      (await waitFor(REFRESH, 1)).answer(200, { access: FRESH });
+      expect((await request).status).toBe(200);
+    });
+  });
+
   it.each([
     ['refused', 401, {}],
     ['for another account', 200, { access: jwt(2, 'other') }],

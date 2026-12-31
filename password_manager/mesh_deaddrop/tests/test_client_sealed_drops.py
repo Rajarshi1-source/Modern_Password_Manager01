@@ -97,6 +97,19 @@ class CreateTests(SealedDropTestCase):
         self.assertNotIn(self.code, drop.access_code_hash)
         self.assertEqual((drop.secret_hash, drop.latitude, drop.fragments.count()), ('', None, 0))
 
+    def test_sent_again_gives_the_same_drop(self):
+        drop = self.new_drop()
+        self.assertEqual(self.new_drop(), drop)
+        self.assertEqual(DeadDrop.objects.count(), 1)
+
+        # Only for the same owner and content, and only while it can be opened.
+        other = self.api(self.recipient).post(LIST, self.body(), format='json')
+        self.assertNotEqual(other.data['dead_drop']['id'], str(drop.id))
+        changed = self.create(sealed_secret=b64url(b'\x01' + os.urandom(60)))
+        self.assertNotEqual(changed.data['dead_drop']['id'], str(drop.id))
+        drop.close('cancelled')
+        self.assertNotEqual(self.new_drop(), drop)
+
     def test_refuses_a_plain_secret(self):
         old_page = {
             'title': 'T', 'secret': PLAIN, 'latitude': '1', 'longitude': '1',
