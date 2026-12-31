@@ -35,44 +35,6 @@ class DeadDropAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 0)
         self.assertEqual(response.data['dead_drops'], [])
-    
-    def test_create_deaddrop(self):
-        """Test creating a dead drop."""
-        data = {
-            'title': 'Test Dead Drop',
-            'description': 'A test dead drop',
-            'latitude': '40.7128',
-            'longitude': '-74.0060',
-            'radius_meters': 50,
-            'location_hint': 'Near the fountain',
-            'secret': 'my secret password',
-            'required_fragments': 3,
-            'total_fragments': 5,
-            'expires_in_hours': 24,
-        }
-        
-        response = self.client.post('/api/mesh/deaddrops/', data)
-        
-        # May fail if no mesh nodes available, check structure
-        if response.status_code == status.HTTP_201_CREATED:
-            self.assertIn('dead_drop', response.data)
-            self.assertEqual(response.data['dead_drop']['title'], 'Test Dead Drop')
-    
-    def test_create_deaddrop_invalid_threshold(self):
-        """Test that invalid threshold is rejected."""
-        data = {
-            'title': 'Invalid',
-            'latitude': '40.7128',
-            'longitude': '-74.0060',
-            'secret': 'secret',
-            'required_fragments': 5,  # k > n
-            'total_fragments': 3,
-        }
-        
-        response = self.client.post('/api/mesh/deaddrops/', data)
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('required_fragments', str(response.data))
 
 
 class MeshNodeAPITests(TestCase):

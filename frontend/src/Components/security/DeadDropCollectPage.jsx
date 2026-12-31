@@ -20,7 +20,6 @@ const DeadDropCollectPage = () => {
   return (
     <CollectFragments
       deadDropId={dropId}
-      onSuccess={() => navigate('/security/mesh')}
       onCancel={() => navigate('/security/mesh')}
     />
   );

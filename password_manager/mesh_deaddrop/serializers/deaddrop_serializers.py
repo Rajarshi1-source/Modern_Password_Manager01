@@ -8,6 +8,10 @@ Serializers for the mesh dead drop REST API.
 @created 2026-01-22
 """
 
+import base64
+import hashlib
+from datetime import timedelta
+
 from rest_framework import serializers
 from django.utils import timezone
 
@@ -21,6 +25,18 @@ from ..models import (
 )
 
 
+# A sealed secret is: version (1) || nonce (12) || AES-256-GCM ciphertext and tag (16+)
+SEALED_VERSION = 1
+MIN_SEALED_SIZE = 1 + 12 + 1 + 16
+MAX_SEALED_BASE64 = 96 * 1024  # as base64url
+ACCESS_CODE = r'^[A-Za-z0-9_-]{43}\Z'  # 32 bytes, base64url
+
+
+def hash_access_code(code):
+    """A plain hash is enough: the code is 256 random bits, not a PIN."""
+    return hashlib.blake2b(code.encode(), digest_size=32).hexdigest()
+
+
 # =============================================================================
 # Dead Drop Serializers
 # =============================================================================
@@ -32,6 +48,7 @@ class DeadDropSerializer(serializers.ModelSerializer):
     threshold_display = serializers.CharField(read_only=True)
     time_remaining_seconds = serializers.IntegerField(read_only=True)
     is_expired = serializers.BooleanField(read_only=True)
+    is_client_sealed = serializers.BooleanField(read_only=True)
     
     class Meta:
         model = DeadDrop
@@ -55,18 +72,22 @@ class DeadDropSerializer(serializers.ModelSerializer):
             'is_expired',
             'require_ble_verification',
             'require_nfc_tap',
+            'is_client_sealed',
         ]
         read_only_fields = ['id', 'status', 'created_at']
 
 
 class DeadDropCreateSerializer(serializers.ModelSerializer):
-    """Serializer for creating dead drops."""
+    """
+    Create a dead drop from a secret sealed in the owner's browser
+    (frontend/src/services/deadDropCrypto.js).
     
-    secret = serializers.CharField(
-        write_only=True,
-        style={'input_type': 'password'},
-        help_text="The secret data to protect"
-    )
+    The server gets the ciphertext and an access code derived from the same key,
+    never the key. It can only check the shape of the ciphertext.
+    """
+    
+    sealed_secret = serializers.CharField(write_only=True, max_length=MAX_SEALED_BASE64)
+    access_code = serializers.RegexField(ACCESS_CODE, write_only=True)
     expires_in_hours = serializers.IntegerField(
         default=168,
         min_value=1,
@@ -76,65 +97,35 @@ class DeadDropCreateSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = DeadDrop
-        fields = [
-            'title',
-            'description',
-            'latitude',
-            'longitude',
-            'radius_meters',
-            'location_hint',
-            'required_fragments',
-            'total_fragments',
-            'secret',
-            'expires_in_hours',
-            'recipient_email',
-            'require_ble_verification',
-            'require_nfc_tap',
-            'min_ble_nodes_required',
-            'max_attempts',
-        ]
+        fields = ['title', 'sealed_secret', 'access_code', 'expires_in_hours']
+    
+    def validate_sealed_secret(self, value):
+        try:
+            sealed = base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
+        except ValueError:
+            sealed = b''
+        if len(sealed) < MIN_SEALED_SIZE or sealed[0] != SEALED_VERSION:
+            raise serializers.ValidationError("Must be a secret encrypted on your device.")
+        return sealed
     
     def validate(self, data):
-        """Validate threshold configuration."""
-        k = data.get('required_fragments', 3)
-        n = data.get('total_fragments', 5)
-        
-        if k > n:
+        if 'secret' in self.initial_data:
             raise serializers.ValidationError({
-                'required_fragments': f"Threshold k ({k}) cannot exceed total n ({n})"
+                'secret': "Unencrypted secrets are not accepted. Reload the page and try again."
             })
-        
-        if k < 2:
-            raise serializers.ValidationError({
-                'required_fragments': "Must require at least 2 fragments for security"
-            })
-        
         return data
     
     def create(self, validated_data):
-        """Create dead drop using the distribution service."""
-        from ..services import FragmentDistributionService
-        
-        secret = validated_data.pop('secret')
-        expires_in_hours = validated_data.pop('expires_in_hours', 168)
-        
-        service = FragmentDistributionService()
-        
-        dead_drop, result = service.create_and_distribute(
+        return DeadDrop.objects.create(
             owner=self.context['request'].user,
-            title=validated_data.get('title'),
-            secret=secret.encode(),
-            latitude=float(validated_data.get('latitude')),
-            longitude=float(validated_data.get('longitude')),
-            k=validated_data.get('required_fragments', 3),
-            n=validated_data.get('total_fragments', 5),
-            expires_in_hours=expires_in_hours,
-            radius_meters=validated_data.get('radius_meters', 50),
-            require_ble=validated_data.get('require_ble_verification', True),
-            require_nfc=validated_data.get('require_nfc_tap', False)
+            title=validated_data['title'],
+            encrypted_secret=validated_data['sealed_secret'],
+            encryption_algorithm=DeadDrop.CLIENT_SEALED,
+            access_code_hash=hash_access_code(validated_data['access_code']),
+            expires_at=timezone.now() + timedelta(hours=validated_data['expires_in_hours']),
+            require_ble_verification=False,
+            status='active',
         )
-        
-        return dead_drop
 
 
 class DeadDropDetailSerializer(DeadDropSerializer):
@@ -150,7 +141,6 @@ class DeadDropDetailSerializer(DeadDropSerializer):
             'distribution_status',
             'access_logs',
             'collected_at',
-            'secret_hash',
         ]
     
     def get_fragments(self, obj):
@@ -321,30 +311,10 @@ class LocationClaimSerializer(serializers.Serializer):
         return value
 
 
-class CollectFragmentsSerializer(serializers.Serializer):
-    """Serializer for fragment collection request."""
+class CollectDeadDropSerializer(serializers.Serializer):
+    """The access code from the drop's link."""
     
-    dead_drop_id = serializers.UUIDField()
-    location = LocationClaimSerializer()
-    access_code = serializers.CharField(required=False, allow_blank=True)
-    
-    def validate_dead_drop_id(self, value):
-        """Validate dead drop exists and is active."""
-        try:
-            dead_drop = DeadDrop.objects.get(id=value)
-        except DeadDrop.DoesNotExist:
-            raise serializers.ValidationError("Dead drop not found")
-        
-        if not dead_drop.is_active:
-            raise serializers.ValidationError("Dead drop is not active")
-        
-        if dead_drop.is_expired:
-            raise serializers.ValidationError("Dead drop has expired")
-        
-        if dead_drop.status == 'collected':
-            raise serializers.ValidationError("Dead drop already collected")
-        
-        return value
+    access_code = serializers.RegexField(ACCESS_CODE)
 
 
 class DistributionStatusSerializer(serializers.Serializer):

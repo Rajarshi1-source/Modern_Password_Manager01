@@ -4,6 +4,8 @@
 
 .collect-fragments {
     padding: 24px;
+    background: #1a1a2e; /* the text colours below need a dark page */
+    border-radius: 16px;
     max-width: 500px;
     margin: 0 auto;
 }
