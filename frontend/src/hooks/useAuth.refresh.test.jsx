@@ -183,6 +183,45 @@ it('a background request leaves the page only when nothing on it would be lost',
   api.defaults.adapter = realAdapter;
 });
 
+describe('a page that is kept after its session ended', () => {
+  const jwt = (userId, name) => `h.${btoa(JSON.stringify({ user_id: userId, name }))}.s`;
+  const collect = () => ApiService.mesh.collect('drop-1', { access_code: 'code' })
+    .then((response) => response.status, (err) => err.response.status);
+  let ended;
+  let release;
+  beforeEach(async () => {
+    ended = true;
+    refresh = undefined;
+    axios.defaults.adapter = vi.fn(async (config) => {
+      if (config.url === REFRESH_URL) return answer(config, 401);
+      return answer(config, ended ? 401 : 200);
+    });
+    localStorage.setItem('accessToken', jwt(1, 'old'));
+    release = keepPage();
+    expect(await collect()).toBe(401);
+    expect(stored()).toEqual([null, null]);
+    ended = false;
+    axios.defaults.adapter.mockClear();
+  });
+
+  it.each(['accessToken', 'token'])('sends nothing as another account (%s)', async (key) => {
+    localStorage.setItem(key, jwt(2, 'other'));
+    localStorage.setItem('refreshToken', 'other-refresh');
+    expect(await collect()).toBe(401);
+    expect(axios.defaults.adapter).not.toHaveBeenCalled();
+    expect(localStorage.getItem('refreshToken')).toBe('other-refresh');
+    release();
+    expect(window.location.href).toBe('/');
+  });
+
+  it('goes on, and is not left, once the same account signs in again', async () => {
+    localStorage.setItem('accessToken', jwt(1, 'new'));
+    expect(await collect()).toBe(200);
+    release();
+    expect(window.location.href).toBe('/vault');
+  });
+});
+
 it('a visitor without a session is not sent away when the page is released', async () => {
   localStorage.clear();
   axios.defaults.adapter = vi.fn((config) => answer(config, 401));

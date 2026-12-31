@@ -50,7 +50,7 @@ import {
   clearAccessToken,
 } from '../services/tokenStore';
 import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
-import { isPageKept, leaveWhenReleased } from '../utils/keepPage';
+import { endedSession, isPageKept, leaveWhenReleased, resumeSession } from '../utils/keepPage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -158,7 +158,7 @@ const refreshAccessToken = async () => {
   if (USE_COOKIE_AUTH) {
     const isCookieSession = Boolean(getInMemoryAccessToken());
     try {
-      const access = await refreshAccessTokenViaCookie();
+      const access = await refreshAccessTokenViaCookie(endedSession());
       if (access) return access;
       // access === null: cookie missing / refresh returned no token.
       // Fall through to the legacy refresh below if available.
@@ -238,6 +238,20 @@ axios.interceptors.request.use(
 
     if (accessToken) {
       config.headers.Authorization = `Bearer ${accessToken}`;
+    }
+
+    // A page kept after its session ended (utils/keepPage.js) goes on when its account
+    // signs in again, and sends nothing as another one that signed in.
+    const ended = endedSession();
+    const current = config.headers.Authorization;
+    if (ended && current && current !== ended) {
+      if (userIdOf(current) !== userIdOf(ended)) {
+        config._retry = true; // no refresh: it would be the other account's
+        config._noAuthRedirect = true;
+        return Promise.reject(new axios.AxiosError('Another account signed in',
+          'ERR_BAD_REQUEST', config, null, { status: 401, data: {}, headers: {}, config }));
+      }
+      resumeSession();
     }
 
     return config;
@@ -364,7 +378,7 @@ axios.interceptors.response.use(
           onTokenRefreshed(null);
           // A visitor who was not signed in sent no token, and has no session to leave.
           if (isPageKept() && !(refreshError instanceof SessionChangedError) && originalRequest.headers.Authorization) {
-            leaveWhenReleased(() => { window.location.href = '/'; });
+            leaveWhenReleased(originalRequest.headers.Authorization, () => { window.location.href = '/'; });
           }
           return Promise.reject(error);
         }

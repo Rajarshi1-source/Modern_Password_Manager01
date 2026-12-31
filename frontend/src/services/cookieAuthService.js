@@ -134,7 +134,9 @@ export async function loginWithCookie({ username, password, legacy_password }) {
  * @returns {Promise<string | null>} the new access token, or null
  */
 export async function refreshAccessTokenViaCookie(current = authHeader().Authorization) {
-  if (isCookieRefused()) return null;
+  // A page kept after its session ended still has that session's token to compare
+  // with, so its account may have the cookie again.
+  if (isCookieRefused() && getAccessToken() === null) return null;
   const signal = sessionSignal();
   const userId = userIdOf(current);
   // A stored sign-in goes on without the cookie; this tab then has nothing to refuse.
