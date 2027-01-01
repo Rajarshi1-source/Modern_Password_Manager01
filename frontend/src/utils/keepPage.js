@@ -8,50 +8,52 @@ import { authHeader } from './authHeader';
  * one, must not leave the page.
  */
 let views = 0;
-let ended = null; // the session a request failed for meanwhile: { authorization, isOver }
+let owner; // the Authorization header of the account the page belongs to
+let over; // the header of its session, once that has ended
 
-/** For useEffect: holds the page until the returned function is called. */
+/** Whether another account than the kept page's is signed in, say from another tab. */
+export const isOtherAccount = (current = authHeader().Authorization) => Boolean(
+  owner && current && current !== owner && userIdOf(current) !== userIdOf(owner),
+);
+
+/** For useEffect: holds the page, for the account signed in now, until the returned
+ *  function is called. The page has the vault key of that account, so it is left then
+ *  if its session is over or another account signed in. */
 export const keepPage = () => {
   views += 1;
+  if (!owner) owner = authHeader().Authorization;
   return () => {
     views -= 1;
-    if (views > 0 || !ended) return;
-    const { authorization, isOver } = ended;
-    ended = null;
-    if (isOver || userIdOf(authHeader().Authorization) !== userIdOf(authorization)) {
-      window.location.href = '/';
-    }
+    if (views > 0) return;
+    const leave = over || isOtherAccount();
+    owner = undefined;
+    over = undefined;
+    if (leave) window.location.href = '/';
   };
 };
 
 export const isPageKept = () => views > 0;
 
-/** A request of the kept page got a 401. The page has the vault key of that account, and
- *  another one may sign in: it is left once nothing holds it any more, if the session is
- *  over or another account signed in by then.
- *  @param {string} [authorization]  the header it sent; none if nobody was signed in
- *  @param {boolean} isOver  false if the session may only need a refresh */
-export const leaveWhenReleased = (authorization, isOver) => {
-  if (!views || !authorization) return;
-  ended = {
-    authorization: ended?.authorization ?? authorization,
-    isOver: isOver || Boolean(ended?.isOver),
-  };
+/** The header of the kept page's account, for comparing accounts, or undefined. */
+export const pageOwner = () => owner;
+
+/** The session of the kept page is over.
+ *  @param {string} [authorization]  the header it sent; none if nobody was signed in */
+export const leaveWhenReleased = (authorization) => {
+  if (views) over = authorization;
 };
 
-/** The header of that session, for comparing accounts, or undefined. */
-export const endedSession = () => ended?.authorization;
-
-/** For request interceptors, once the Authorization header is set: the page goes on as
+/** For request interceptors, once the Authorization header is set: a kept page goes on as
  *  usual when its account signs in again, and sends nothing as another one that did. */
 export const checkAccount = (config) => {
   const current = config.headers.Authorization;
-  if (!ended || !current || current === ended.authorization) return;
-  if (userIdOf(current) !== userIdOf(ended.authorization)) {
+  if (!views || !current) return;
+  if (!owner) owner = current;
+  if (isOtherAccount(current)) {
     config._retry = true; // no refresh: it would be the other account's
     config._noAuthRedirect = true;
     throw new AxiosError('Another account signed in',
       'ERR_BAD_REQUEST', config, null, { status: 401, data: {}, headers: {}, config });
   }
-  ended = null;
+  if (current !== over) over = undefined;
 };

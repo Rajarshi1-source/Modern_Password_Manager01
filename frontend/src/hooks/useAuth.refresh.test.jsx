@@ -269,9 +269,64 @@ describe('a page that is kept after its session ended', () => {
     }
   });
 
+  it('sends nothing as another account after it went on', async () => {
+    localStorage.setItem('accessToken', jwt(1, 'new'));
+    expect(await collect()).toBe(200);
+    axios.defaults.adapter.mockClear();
+    localStorage.setItem('accessToken', jwt(2, 'other'));
+    expect(await collect()).toBe(401);
+    expect(axios.defaults.adapter).not.toHaveBeenCalled();
+    release();
+    expect(window.location.href).toBe('/');
+  });
+
   it('goes on, and is not left, once the same account signs in again', async () => {
     localStorage.setItem('accessToken', jwt(1, 'new'));
     expect(await collect()).toBe(200);
+    release();
+    expect(window.location.href).toBe('/vault');
+  });
+});
+
+describe('a kept page whose session has not failed yet', () => {
+  const jwt = (userId) => `h.${btoa(JSON.stringify({ user_id: userId }))}.s`;
+  const collect = () => ApiService.mesh.collect('drop-1', { access_code: 'code' })
+    .then((response) => response.status, (err) => err.response.status);
+  const signInOther = () => {
+    localStorage.setItem('accessToken', jwt(2));
+    localStorage.setItem('refreshToken', 'other-refresh');
+  };
+  let release;
+  beforeEach(() => {
+    localStorage.setItem('accessToken', jwt(1));
+    release = keepPage();
+  });
+  const expectOtherKept = () => {
+    expect(stored()).toEqual([jwt(2), 'other-refresh']);
+    expect(window.location.href).toBe('/vault');
+    release();
+    expect(window.location.href).toBe('/');
+  };
+
+  it('sends nothing as another account that signed in', async () => {
+    signInOther();
+    expect(await collect()).toBe(401);
+    expect(axios.defaults.adapter).not.toHaveBeenCalled();
+    expectOtherKept();
+  });
+
+  it('does not retry as another account that signs in before the 401 arrives', async () => {
+    axios.defaults.adapter = vi.fn((config) => {
+      signInOther();
+      return answer(config, 401);
+    });
+    expect(await collect()).toBe(401);
+    expect(axios.defaults.adapter).toHaveBeenCalledTimes(1);
+    expectOtherKept();
+  });
+
+  it('can be closed by a sign-out', () => {
+    localStorage.clear();
     release();
     expect(window.location.href).toBe('/vault');
   });

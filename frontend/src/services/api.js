@@ -3,7 +3,7 @@ import DeviceFingerprint from '../utils/deviceFingerprint';
 import { attachGeolocationInterceptor } from './geolocation';
 import { authHeader } from '../utils/authHeader';
 import { clearTokensOfEndedSession } from '../utils/authStorage';
-import { checkAccount, isPageKept, leaveWhenReleased } from '../utils/keepPage';
+import { checkAccount, isPageKept } from '../utils/keepPage';
 
 // `x || '30000'` alone has a real gap: the STRING '0' is truthy, so
 // VITE_API_TIMEOUT=0 would survive that fallback and parse to the number 0 --
@@ -103,10 +103,7 @@ api.interceptors.response.use(
     // expired session, and the page shows it. An open view that must not be lost
     // (utils/keepPage.js) stays; its next own request refreshes the token.
     if (error.response && error.response.status === 401 && !error.config?._noAuthRedirect) {
-      if (isPageKept()) {
-        leaveWhenReleased(error.config?.headers?.Authorization, false);
-        return Promise.reject(error);
-      }
+      if (isPageKept()) return Promise.reject(error);
       clearAuthState(error);
 
       // Redirect to login if not already there
