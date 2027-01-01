@@ -128,3 +128,32 @@ test('a social sign-in on the link page keeps the link', async ({ browser }) => 
   await expect(page.getByTestId('deaddrop-secret')).toHaveText(SECRET);
   expect(sent.join('\n')).not.toContain(link.split('#')[1]);
 });
+
+test('leaving while a drop is being created cancels it', async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await signupAndLogin(page, { baseUrl, emailPrefix: 'drop-left' });
+  await navigateInApp(page, '/security/mesh');
+  await page.getByRole('button', { name: '+ Create Dead Drop' }).click();
+  await page.getByLabel(/^Title/).fill('Never sent');
+  await page.getByLabel('Secret Data').fill(SECRET);
+
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/mesh/deaddrops/', async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/mesh/deaddrops/'));
+  const cancelled = page.waitForResponse((r) => r.url().endsWith('/cancel/'));
+  await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
+  await sent;
+  await page.goBack();
+  await expect(page.getByLabel('Secret Data')).toHaveCount(0);
+  release();
+  expect((await cancelled).status()).toBe(200);
+
+  // Its key is gone, so it must not look like a drop that somebody can still open.
+  await navigateInApp(page, '/security/mesh');
+  await expect(page.locator('.drop-card', { hasText: 'Never sent' })).toContainText('CANCELLED');
+});

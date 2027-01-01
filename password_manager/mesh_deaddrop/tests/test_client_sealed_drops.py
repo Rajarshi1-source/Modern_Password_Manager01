@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import threading
+import time
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -195,7 +196,7 @@ class CollectTests(SealedDropTestCase):
                 (log.claimed_latitude, log.claimed_longitude, log.access_ip, log.user_agent), (None, None, None, ''))
 
 
-class ConcurrentCollectTests(SealedDropMixin, TransactionTestCase):
+class ConcurrentRequestTests(SealedDropMixin, TransactionTestCase):
     def test_only_one_of_two_simultaneous_requests_gets_the_secret(self):
         if connection.vendor == 'sqlite':
             self.skipTest('SQLite has no row locks. Runs against PostgreSQL in CI.')
@@ -227,6 +228,72 @@ class ConcurrentCollectTests(SealedDropMixin, TransactionTestCase):
 
         self.assertEqual(sorted(statuses), [200, 410])
         self.assertEqual(DeadDropAccess.objects.filter(dead_drop=drop, result='success').count(), 1)
+
+    def test_a_retry_that_overlaps_the_first_request_gets_the_same_drop(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('SQLite has no row locks. Runs against PostgreSQL in CI.')
+        both_checked = threading.Barrier(2)
+        ids = []
+        real_save = DeadDrop.save
+
+        def save(self, *args, **kwargs):
+            # Without the lock both requests get here before either has saved a drop.
+            try:
+                both_checked.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            real_save(self, *args, **kwargs)
+
+        def request():
+            try:
+                response = self.api(self.owner).post(LIST, self.body(), format='json')
+                ids.append(response.data['dead_drop']['id'])
+            finally:
+                connections.close_all()
+
+        with patch.object(DeadDrop, 'save', save):
+            threads = [threading.Thread(target=request) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=20)
+
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(set(ids)), 1)
+        self.assertEqual(DeadDrop.objects.count(), 1)
+
+    def test_a_cancellation_and_the_wipe_command_do_not_deadlock(self):
+        if connection.vendor == 'sqlite':
+            self.skipTest('SQLite has no row locks. Runs against PostgreSQL in CI.')
+        drop = self.old_drop(status='expired', is_active=False)
+        statuses = []
+        threads = []
+
+        def cancel():
+            try:
+                statuses.append(self.client.post(f'{LIST}{drop.id}/cancel/').status_code)
+            finally:
+                connections.close_all()
+
+        def cancel_before_drops_are_updated(execute, sql, params, many, context):
+            if sql.startswith(f'UPDATE "{DeadDrop._meta.db_table}" ') and not threads:
+                threads.append(threading.Thread(target=cancel))
+                threads[0].start()
+                for _ in range(100):  # until the cancellation waits for this transaction
+                    with connection.cursor() as cursor:
+                        cursor.execute('SELECT count(*) FROM pg_locks WHERE NOT granted')
+                        if cursor.fetchone()[0]:
+                            break
+                    time.sleep(0.05)
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(cancel_before_drops_are_updated):
+            call_command('wipe_legacy_deaddrops', '--confirm', stdout=StringIO())
+        threads[0].join(timeout=20)
+
+        self.assertEqual(statuses, [200])
+        self.assertErased(drop)
+        self.assertEqual(drop.status, 'cancelled')
 
 
 class EraseTests(SealedDropTestCase):

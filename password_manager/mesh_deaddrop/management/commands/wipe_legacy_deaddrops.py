@@ -14,7 +14,6 @@ Usage:
 """
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
 
 from mesh_deaddrop.models import DeadDrop
 
@@ -36,6 +35,5 @@ class Command(BaseCommand):
         if not options['confirm']:
             self.stdout.write('Nothing changed. Run again with --confirm to erase them.')
             return
-        with transaction.atomic():
-            erased = DeadDrop.erase_secrets(closed)
+        erased = DeadDrop.erase_secrets(closed)
         self.stdout.write(self.style.SUCCESS(f'Erased {erased}.'))
