@@ -269,6 +269,13 @@ describe('a page that is kept after its session ended', () => {
     }
   });
 
+  it('is still left after another try without signing in', async () => {
+    ended = true;
+    expect(await collect()).toBe(401);
+    release();
+    expect(window.location.href).toBe('/');
+  });
+
   it('sends nothing as another account after it went on', async () => {
     localStorage.setItem('accessToken', jwt(1, 'new'));
     expect(await collect()).toBe(200);
@@ -323,6 +330,14 @@ describe('a kept page whose session has not failed yet', () => {
     expect(await collect()).toBe(401);
     expect(axios.defaults.adapter).toHaveBeenCalledTimes(1);
     expectOtherKept();
+  });
+
+  it('is left if its session was ended in another tab', async () => {
+    axios.defaults.adapter = vi.fn((config) => answer(config, 401));
+    localStorage.clear();
+    expect(await collect()).toBe(401);
+    release();
+    expect(window.location.href).toBe('/');
   });
 
   it('can be closed by a sign-out', () => {

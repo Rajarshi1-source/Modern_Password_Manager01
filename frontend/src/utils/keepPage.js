@@ -38,9 +38,9 @@ export const isPageKept = () => views > 0;
 export const pageOwner = () => owner;
 
 /** The session of the kept page is over.
- *  @param {string} [authorization]  the header it sent; none if nobody was signed in */
+ *  @param {string} [authorization]  the header it sent; none if the tokens were gone already */
 export const leaveWhenReleased = (authorization) => {
-  if (views) over = authorization;
+  if (views) over = authorization || owner; // no owner: nobody was signed in
 };
 
 /** For request interceptors, once the Authorization header is set: a kept page goes on as
