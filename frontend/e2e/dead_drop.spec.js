@@ -22,9 +22,10 @@ const createDrop = async (page) => {
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   // The server creates the drop, but its answer is lost.
+  let firstStatus;
   await page.route('**/api/mesh/deaddrops/', async (route) => {
     await held;
-    await route.fetch();
+    firstStatus = (await route.fetch()).status();
     await route.abort();
   }, { times: 1 });
   await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
@@ -32,6 +33,7 @@ const createDrop = async (page) => {
   await expect(page.getByLabel('Secret Data')).toBeDisabled();
   release();
   await expect(page.getByRole('alert')).toContainText('Try again');
+  expect(firstStatus).toBe(201);
   await page.getByRole('button', { name: '🚀 Create Dead Drop' }).click();
   return page.getByLabel('Link for the recipient').inputValue();
 };
