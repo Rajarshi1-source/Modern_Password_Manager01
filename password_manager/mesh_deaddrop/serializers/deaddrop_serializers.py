@@ -13,6 +13,8 @@ import hashlib
 from datetime import timedelta
 
 from rest_framework import serializers
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils import timezone
 
 from ..models import (
@@ -115,7 +117,10 @@ class DeadDropCreateSerializer(serializers.ModelSerializer):
             })
         return data
     
+    @transaction.atomic
     def create(self, validated_data):
+        # One at a time per owner, so that a retry finds the drop of a slow first request.
+        get_user_model().objects.select_for_update(no_key=True).get(pk=self.context['request'].user.pk)
         sealed = {
             'owner': self.context['request'].user,
             'encrypted_secret': validated_data['sealed_secret'],

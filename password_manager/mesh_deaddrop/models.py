@@ -24,7 +24,7 @@ import uuid
 import hashlib
 from datetime import timedelta
 
-from django.db import models
+from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.utils import timezone
 from django.core.validators import MinValueValidator, MaxValueValidator
@@ -222,9 +222,12 @@ class DeadDrop(models.Model):
     @staticmethod
     def erase_secrets(drops):
         """As erase_secret(), for a whole queryset. Changes no other field. Returns the count."""
-        DeadDropFragment.objects.filter(dead_drop__in=drops).update(
-            encrypted_fragment=b'', fragment_hash='', is_available=False)
-        return drops.update(encrypted_secret=b'', secret_hash='')
+        with transaction.atomic():
+            # The drops first, as when one is closed: otherwise the two could deadlock.
+            ids = list(drops.select_for_update().order_by('pk').values_list('pk', flat=True))
+            DeadDropFragment.objects.filter(dead_drop__in=ids).update(
+                encrypted_fragment=b'', fragment_hash='', is_available=False)
+            return DeadDrop.objects.filter(pk__in=ids).update(encrypted_secret=b'', secret_hash='')
 
 
 # =============================================================================

@@ -201,7 +201,15 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
     // the drop already: trying again sends the same, and gets that drop.
     const sealedForm = useRef({});
 
-    useEffect(keepPage, []);
+    const left = useRef(false);
+    useEffect(() => {
+        const release = keepPage();
+        left.current = false;
+        return () => {
+            left.current = true;
+            release();
+        };
+    }, []);
 
     const handleSubmit = async (event) => {
         event.preventDefault();
@@ -218,6 +226,12 @@ const CreateDeadDropModal = ({ onClose, onCreated }) => {
                 access_code: accessCode,
                 expires_in_hours: formData.expires_in_hours
             });
+            if (left.current) {
+                // Say with the browser's Back button. The key went with this window, so
+                // nobody could open the drop.
+                await ApiService.mesh.cancelDeadDrop(data.dead_drop.id);
+                return;
+            }
             sealedForm.current = {};
             setFormData({ ...formData, secret: '', place: '' });
             setLink(`${window.location.origin}/security/mesh/collect/${data.dead_drop.id}#${linkKey}`);
