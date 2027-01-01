@@ -36,8 +36,6 @@ class Command(BaseCommand):
         if not options['confirm']:
             self.stdout.write('Nothing changed. Run again with --confirm to erase them.')
             return
-        drops = list(closed)
-        for drop in drops:
-            with transaction.atomic():
-                drop.erase_secret()
-        self.stdout.write(self.style.SUCCESS(f'Erased {len(drops)}.'))
+        with transaction.atomic():
+            erased = DeadDrop.erase_secrets(closed)
+        self.stdout.write(self.style.SUCCESS(f'Erased {erased}.'))

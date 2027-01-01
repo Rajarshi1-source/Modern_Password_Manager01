@@ -221,10 +221,10 @@ class DeadDrop(models.Model):
     
     @staticmethod
     def erase_secrets(drops):
-        """As erase_secret(), for a whole queryset."""
+        """As erase_secret(), for a whole queryset. Changes no other field. Returns the count."""
         DeadDropFragment.objects.filter(dead_drop__in=drops).update(
             encrypted_fragment=b'', fragment_hash='', is_available=False)
-        drops.update(encrypted_secret=b'', secret_hash='')
+        return drops.update(encrypted_secret=b'', secret_hash='')
 
 
 # =============================================================================

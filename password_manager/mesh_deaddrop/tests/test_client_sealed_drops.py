@@ -290,8 +290,19 @@ class OldDropTests(SealedDropTestCase):
         self.assertIn('still holding a secret: 1', out.getvalue())
         self.assertEqual(closed_old.secret_hash, 'hash-of-secret')
 
-        call_command('wipe_legacy_deaddrops', '--confirm', stdout=StringIO())
+        # Its owner cancels it while the command runs.
+        def cancel_before_first_update(execute, sql, params, many, context):
+            if sql.startswith('UPDATE') and not cancelled:
+                cancelled.append(True)
+                DeadDrop.objects.filter(pk=closed_old.pk).update(status='cancelled')
+            return execute(sql, params, many, context)
+        cancelled = []
+        out = StringIO()
+        with connection.execute_wrapper(cancel_before_first_update):
+            call_command('wipe_legacy_deaddrops', '--confirm', stdout=out)
+        self.assertIn('Erased 1.', out.getvalue())
         self.assertErased(closed_old)
+        self.assertEqual(closed_old.status, 'cancelled')
         for drop, secret in ((open_old, b'old'), (sealed, self.sealed)):
             drop.refresh_from_db()
             self.assertTrue(drop.is_active)
