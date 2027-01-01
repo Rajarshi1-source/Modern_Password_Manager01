@@ -50,7 +50,7 @@ import {
   clearAccessToken,
 } from '../services/tokenStore';
 import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
-import { checkAccount, endedSession, isPageKept, leaveWhenReleased } from '../utils/keepPage';
+import { checkAccount, isOtherAccount, isPageKept, leaveWhenReleased, pageOwner } from '../utils/keepPage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -163,7 +163,7 @@ const refreshAccessToken = async () => {
     const isCookieSession = Boolean(getInMemoryAccessToken());
     let failure = new Error('Cookie session could not be refreshed');
     try {
-      const access = await refreshAccessTokenViaCookie(endedSession());
+      const access = await refreshAccessTokenViaCookie(pageOwner());
       if (access) return access;
       // access === null: cookie missing / refresh returned no token.
       // Fall through to the legacy refresh below if available.
@@ -173,7 +173,13 @@ const refreshAccessToken = async () => {
     }
     // A cookie sign-in clears localStorage, so a token there now is from a
     // later sign-in in another tab, perhaps to another account.
-    if (isCookieSession) throw failure;
+    if (isCookieSession) {
+      const stored = storage.getAccessToken();
+      const account = userIdOf(stored);
+      if (!account || account !== userIdOf(getInMemoryAccessToken())) throw failure;
+      clearAccessToken(); // the same account: this tab goes on with that sign-in
+      return stored;
+    }
     // No cookie path succeeded. The legacy refresh-token may still
     // be in localStorage from a pre-flag session — try it.
   }
@@ -245,7 +251,8 @@ axios.interceptors.request.use(
       config.headers.Authorization = `Bearer ${accessToken}`;
     }
 
-    checkAccount(config);
+    // Renewing or ending a stored session is not a request of the page.
+    if (!_isRefreshUrl(config)) checkAccount(config);
     return config;
   },
   (error) => Promise.reject(error)
@@ -335,6 +342,11 @@ axios.interceptors.response.use(
 
     // If 401 and haven't retried yet
     if (error.response?.status === 401 && !originalRequest._retry) {
+      if (isOtherAccount()) {
+        // The stored refresh token is that account's, not this request's.
+        originalRequest._noAuthRedirect = true;
+        return Promise.reject(error);
+      }
       if (isRefreshing) {
         // Wait for token refresh to complete
         return new Promise((resolve, reject) => {
@@ -370,8 +382,8 @@ axios.interceptors.response.use(
           // After an outage the session may still be good: the caller gets that error, not the 401.
           const outage = isOutage(refreshError) ? refreshError : undefined;
           onTokenRefreshed(null, outage);
-          if (!(refreshError instanceof SessionChangedError)) {
-            leaveWhenReleased(originalRequest.headers.Authorization, !outage);
+          if (!outage && !(refreshError instanceof SessionChangedError)) {
+            leaveWhenReleased(originalRequest.headers.Authorization);
           }
           return Promise.reject(outage || error);
         }

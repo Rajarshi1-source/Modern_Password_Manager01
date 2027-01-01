@@ -239,6 +239,17 @@ describe('a cookie refresh', () => {
       expect((await request).status).toBe(200);
     });
 
+    it('goes on once the same account signs in through OAuth, which sets no cookie', async () => {
+      localStorage.setItem('accessToken', FRESH);
+      localStorage.setItem('refreshToken', 'social-refresh');
+      const request = axios.post('/api/a/');
+      (await waitFor(REFRESH, 1)).answer(401);
+      expect((await request).config.headers.Authorization).toBe(`Bearer ${FRESH}`);
+      expect(store.getAccessToken()).toBeNull();
+      release();
+      expect(window.location.href).toBe('/vault');
+    });
+
     it('goes on once the same account signs in again', async () => {
       const request = axios.post('/api/a/');
       (await waitFor(REFRESH, 1)).answer(200, { access: FRESH });
@@ -389,11 +400,12 @@ describe('a cookie refresh', () => {
     await until(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.isAuthenticated).toBe(false);
 
-    localStorage.setItem('accessToken', jwt(2, 'oauth'));
+    const SOCIAL = jwt(2, 'social');
+    localStorage.setItem('accessToken', SOCIAL);
     act(() => result.current.restoreSession());
     (await waitFor(REFRESH, 1)).answer(200, { access: FRESH });
     await until(() => expect(result.current.isAuthenticated).toBe(true));
-    expect(profiles).toEqual([`Bearer ${OLD}`, `Bearer ${jwt(2, 'oauth')}`]);
+    expect(profiles).toEqual([`Bearer ${OLD}`, `Bearer ${SOCIAL}`]);
   });
 
   it('for another account is refused by a tab signed in through OAuth', async () => {
