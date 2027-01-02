@@ -504,21 +504,13 @@ def process_vdf_computation(capsule_id: str):
 # Task Scheduling Configuration (for Celery Beat)
 # =============================================================================
 
+# Not scheduled: check_capsule_unlocks, check_dead_mans_switches, check_escrow_deadlines.
+# They mark a capsule, will or escrow as released and e-mail people a link to a page that
+# does not exist. Add them back with the page where a beneficiary opens the secret, and
+# run `manage.py check_time_lock_backlog` before that deploy.
 CELERY_BEAT_SCHEDULE = {
-    'check-capsule-unlocks': {
-        'task': 'time_lock.check_capsule_unlocks',
-        'schedule': 300.0,  # Every 5 minutes
-    },
-    'check-dead-mans-switches': {
-        'task': 'time_lock.check_dead_mans_switches',
-        'schedule': 86400.0,  # Daily
-    },
     'check-expired-capsules': {
         'task': 'time_lock.check_expired_capsules',
         'schedule': 86400.0,  # Daily
-    },
-    'check-escrow-deadlines': {
-        'task': 'time_lock.check_escrow_deadlines',
-        'schedule': 3600.0,  # Hourly
     },
 }

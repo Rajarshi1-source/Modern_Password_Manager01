@@ -1,16 +1,17 @@
 """
-Pre-deploy safety check for PR #483 (fix/time-lock-beat-schedule-not-merged).
+Safety check before the time-lock release jobs are scheduled again.
 
-`check-dead-mans-switches` and `check-escrow-deadlines` have never run in
-production -- their beat entries didn't exist until that PR. The moment they
-start running, eligible overdue PasswordWill rows and releasable
+`check_dead_mans_switches` and `check_escrow_deadlines` are not scheduled, see
+security/tasks/time_lock_tasks.py: nobody could open what they release. The moment
+they start running, eligible overdue PasswordWill rows and releasable
 EscrowAgreement rows are processed in a single batch on the first tick,
 rather than at their individual due dates.
 `trigger_password_will` unlocks a capsule and emails real beneficiaries;
 `check_escrow_deadlines` can auto-release an escrow and email all parties.
 
-Read-only. Run this against production BEFORE deploying PR #483, so a batch
-trigger is a decision, not a surprise.
+Read-only. Run this against production BEFORE the deploy that schedules them, so a
+batch trigger is a decision, not a surprise. It also counts the capsules whose secret
+the server can read, whose owners should change those passwords.
 
 Usage:
     python manage.py check_time_lock_backlog
@@ -29,14 +30,20 @@ class Command(BaseCommand):
     help = (
         "Read-only pre-deploy check: reports PasswordWill and "
         "EscrowAgreement rows already past their trigger/release deadline, "
-        "which will fire in a single batch on the first beat tick after "
-        "PR #483 deploys."
+        "which would fire in a single batch on the first beat tick once "
+        "the release jobs are scheduled, and capsules the server can read."
     )
 
     def handle(self, *args, **options):
-        from security.models import PasswordWill, EscrowAgreement
+        from security.models import EscrowAgreement, PasswordWill, TimeLockCapsule
 
         now = timezone.now()
+
+        capsules = TimeLockCapsule.objects.all()
+        self.stdout.write(
+            f'Capsules with a secret the server can read: {capsules.count()}, '
+            f'of {capsules.values("owner").distinct().order_by().count()} owner(s).'
+        )
 
         # Mirrors check_dead_mans_switches' own trigger logic exactly
         # (security/tasks/time_lock_tasks.py): inactivity-based wills are
@@ -79,17 +86,17 @@ class Command(BaseCommand):
         if not overdue_wills and not overdue_escrows:
             self.stdout.write(self.style.SUCCESS(
                 'No backlog: 0 overdue PasswordWill rows, 0 overdue '
-                'EscrowAgreement rows. Safe to deploy PR #483 -- the first '
-                'beat tick will find nothing to trigger.'
+                'EscrowAgreement rows. Safe to schedule the release '
+                'jobs -- the first beat tick will find nothing to trigger.'
             ))
             return
 
         self.stdout.write(self.style.WARNING(
             f'BACKLOG FOUND: {len(overdue_wills)} PasswordWill row(s) and '
             f'{len(overdue_escrows)} EscrowAgreement row(s) already past '
-            f'their deadline. Deploying PR #483 as-is will trigger ALL of '
-            f'them in a single batch on the first beat tick, rather than '
-            f'each individually at its own due date.'
+            f'their deadline. Scheduling the release jobs would trigger '
+            f'ALL of them in a single batch on the first beat tick, rather '
+            f'than each individually at its own due date.'
         ))
 
         # IDs and non-identifying metadata only -- this is a daily CronJob's

@@ -63,6 +63,7 @@ class CheckTimeLockBacklogCommandTests(TestCase):
 
         self.assertEqual(ctx.exception.code, 1)
         self.assertIn('BACKLOG FOUND', out.getvalue())
+        self.assertIn('can read: 1, of 1 owner(s)', out.getvalue())
         self.assertIn('1 PasswordWill row(s)', out.getvalue())
         self.assertIn('0 EscrowAgreement row(s)', out.getvalue())
         # Row is identified by ID only in routine output -- no owner

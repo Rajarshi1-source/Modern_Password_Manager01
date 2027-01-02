@@ -11,7 +11,6 @@ password wills, and escrow agreements.
 
 import json
 from datetime import timedelta
-from unittest.mock import patch, MagicMock
 
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -131,35 +130,6 @@ class TimeLockCapsuleAPITests(APITestCase):
         )
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
-    
-    @patch('security.api.time_lock_views.time_lock_service')
-    def test_create_capsule(self, mock_service):
-        """Test creating a new time-lock capsule."""
-        # Use real scalar values (not MagicMock auto-children) so Django doesn't
-        # misinterpret attributes like `.t` as an F() expression.
-        from unittest.mock import Mock
-        mock_result = Mock()
-        mock_result.encrypted_data = b'encrypted'
-        mock_result.encryption_key_encrypted = b'key'
-        mock_result.n = 12345
-        mock_result.a = 67890
-        mock_result.t = 1000
-        mock_service.create_time_lock.return_value = mock_result
-        
-        data = {
-            'title': 'Test Capsule',
-            'description': 'A test time-lock',
-            'secret_data': 'my secret password',
-            'delay_seconds': 3600,
-            'mode': 'server',
-            'capsule_type': 'general'
-        }
-        
-        response = self.client.post('/api/security/timelock/capsules/', data)
-        
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['title'], 'Test Capsule')
-        self.assertEqual(response.data['status'], 'locked')
     
     def test_list_capsules(self):
         """Test listing user's capsules."""
@@ -292,37 +262,6 @@ class PasswordWillAPITests(APITestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
     
-    @patch('security.api.time_lock_views.time_lock_service')
-    def test_create_password_will(self, mock_service):
-        """Test creating a password will."""
-        mock_service.create_time_lock.return_value = MagicMock(
-            encrypted_data=b'encrypted',
-            encryption_key_encrypted=b'key'
-        )
-        
-        data = {
-            'title': 'My Digital Will',
-            'secret_data': 'all my passwords here',
-            'trigger_type': 'inactivity',
-            'inactivity_days': 30,
-            'check_in_reminder_days': 7,
-            'beneficiaries': [
-                {
-                    'email': 'spouse@example.com',
-                    'name': 'My Spouse',
-                    'relationship': 'Spouse',
-                    'access_level': 'full'
-                }
-            ],
-            'notes': 'Please use these wisely'
-        }
-        
-        response = self.client.post('/api/security/timelock/wills/', data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['trigger_type'], 'inactivity')
-        self.assertEqual(response.data['inactivity_days'], 30)
-    
     def test_list_wills(self):
         """Test listing password wills."""
         from security.models import TimeLockCapsule, PasswordWill
@@ -406,27 +345,6 @@ class EscrowAPITests(APITestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.user1)
     
-    @patch('security.api.time_lock_views.time_lock_service')
-    def test_create_escrow(self, mock_service):
-        """Test creating an escrow agreement."""
-        mock_service.create_time_lock.return_value = MagicMock(
-            encrypted_data=b'encrypted',
-            encryption_key_encrypted=b'key'
-        )
-        
-        data = {
-            'title': 'Business Agreement',
-            'description': 'Contract secrets',
-            'secret_data': 'confidential terms',
-            'release_condition': 'all_approve',
-            'party_emails': ['party2@example.com']
-        }
-        
-        response = self.client.post('/api/security/timelock/escrows/', data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['title'], 'Business Agreement')
-    
     def test_approve_escrow(self):
         """Test approving an escrow release."""
         from security.models import TimeLockCapsule, EscrowAgreement
@@ -460,6 +378,37 @@ class EscrowAPITests(APITestCase):
         
         escrow.refresh_from_db()
         self.assertIn(self.user2.id, escrow.approved_by)
+
+
+# =============================================================================
+# No plain secret reaches the server
+# =============================================================================
+
+class PlainSecretTests(APITestCase):
+    SECRET = 'Plain-Secret-Canary-7!'
+
+    def setUp(self):
+        self.user = User.objects.create_user('plain', 'plain@example.com', 'testpass123')
+        self.client.force_authenticate(user=self.user)
+
+    def test_nothing_is_created_from_a_plain_secret(self):
+        from security.models import TimeLockCapsule
+
+        for path in ('capsules', 'wills', 'escrows'):
+            with self.subTest(path):
+                response = self.client.post(f'/api/security/timelock/{path}/', {
+                    'title': 'Old client',
+                    'secret_data': self.SECRET,
+                    'delay_seconds': 3600,
+                    'trigger_type': 'inactivity',
+                    'inactivity_days': 30,
+                    'beneficiaries': [{'email': 'ben@example.com', 'name': 'Ben'}],
+                    'release_condition': 'all_approve',
+                    'party_emails': ['plain@example.com'],
+                }, format='json')
+                self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+                self.assertNotIn(self.SECRET, response.content.decode())
+        self.assertFalse(TimeLockCapsule.objects.exists())
 
 
 # =============================================================================
