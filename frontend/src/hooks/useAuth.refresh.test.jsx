@@ -6,6 +6,7 @@ import ApiService, { api } from '../services/api';
 import { bindTab, keepPage } from '../utils/keepPage';
 import { authHeader } from '../utils/authHeader';
 import { setSessionToken } from '../utils/authStorage';
+import neuroFeedbackService from '../services/neuroFeedbackService';
 
 const REFRESH_URL = '/api/auth/token/refresh/';
 const realAdapter = axios.defaults.adapter;
@@ -470,6 +471,44 @@ describe('a tab that is signed in, with its vault key in memory', () => {
     expect(stored()).toEqual([jwt(2, 'other'), jwt(2, 'other-refresh')]);
   });
 
+  it.each([
+    ['axios', save],
+    ['ApiService', () => ApiService.vault.list().catch(ApiService.handleError)],
+  ])('is not reloaded by a background request while the server ends its session (%s)', async (_client, send) => {
+    let end;
+    window.location.pathname = '/vault';
+    axios.defaults.adapter = vi.fn((config) => (config.url === '/api/auth/token/blacklist/'
+      ? new Promise((resolve) => { end = () => resolve(answer(config, 200)); }) : answer(config, 401)));
+    let signedOut;
+    act(() => { signedOut = tab.current.logout(); });
+    await vi.waitFor(() => expect(end).toBeTypeOf('function'));
+    await send();
+    expect(window.location.href).toBe('/vault');
+    await act(async () => { end(); await signedOut; });
+    expect(tab.current.isAuthenticated).toBe(false);
+  });
+
+  it.each(['while', 'after'])('uses nothing of an account that signs in elsewhere %s it signs out', async (when) => {
+    if (when === 'while') {
+      axios.defaults.adapter = vi.fn(async (config) => {
+        store(2, 'other', 'token');
+        return answer(config, 200);
+      });
+    }
+    await act(() => tab.current.logout());
+    store(2, 'other', 'token');
+    const neuroHeader = () => neuroFeedbackService._getHeaders().Authorization;
+    expect(neuroHeader()).toBe('Bearer null');
+    store(2, 'other');
+    expect(authHeader()).toEqual({});
+    expect(tab.current.getAccessToken()).toBeNull();
+    axios.defaults.adapter = vi.fn((config) => answer(config, 401));
+    await save();
+    expect(sent().map((c) => c.headers.Authorization)).toEqual([undefined]); // and no refresh
+    expect(stored()).toEqual([jwt(2, 'other'), jwt(2, 'other-refresh')]);
+    expect(isSignInForm()).toBe(false); // a reload may open the account, as in a new tab
+  });
+
   it('goes on with a token that another tab of its account refreshed', async () => {
     store(1, 'refreshed');
     expect(await save()).toBe(200);
@@ -499,6 +538,7 @@ describe('a tab that is signed in, with its vault key in memory', () => {
     expect(reloaded.current.isAuthenticated).toBe(false);
     expect(sent()).toEqual([]);
     expect(authHeader()).toEqual({});
+    expect(reloaded.current.getAccessToken()).toBeNull();
     await save(); // in the background
     expect(sent()[0].headers.Authorization).toBeUndefined();
     setSessionToken('accessToken', jwt(2, 'social'));

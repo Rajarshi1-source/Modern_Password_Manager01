@@ -51,7 +51,8 @@ import {
 } from '../services/tokenStore';
 import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
 import {
-  bindTab, checkAccount, currentHeader, ignoresStoredTokens, isPageKept, leaveWhenReleased, pageOwner, refusesOtherAccount,
+  bindTab, checkAccount, currentHeader, ignoresStoredTokens, isPageKept, leaveWhenReleased, pageOwner,
+  refusesOtherAccount, signOutTab,
 } from '../utils/keepPage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
@@ -148,6 +149,9 @@ const isOtherTabs = (token) => {
 };
 
 const refreshAccessToken = async () => {
+  // On the sign-in form: another tab's session is not this tab's to renew, or to end.
+  if (ignoresStoredTokens()) throw new SessionChangedError();
+
   // Read before any wait: a token stored later is from another sign-in, and must
   // not answer the requests of this one.
   const refreshToken = storage.getRefreshToken();
@@ -195,8 +199,7 @@ const refreshAccessToken = async () => {
 
   if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
 
-  // Another tab's session is not this tab's to renew, or to end.
-  if (ignoresStoredTokens() || isOtherTabs(refreshToken)) throw new SessionChangedError();
+  if (isOtherTabs(refreshToken)) throw new SessionChangedError();
 
   if (!refreshToken) {
     throw new Error('No refresh token available');
@@ -722,6 +725,8 @@ export const AuthProvider = ({ children }) => {
           storage.clearAll();
         }
       } catch { /* the server must still end the session */ }
+      // Before the wait: a background request refused meanwhile must not reload the page.
+      signOutTab();
       if (USE_COOKIE_AUTH) {
         // logoutWithCookie hits /api/auth/cookie/token/logout/ which
         // blacklists the refresh token (when the SimpleJWT blacklist
@@ -751,7 +756,6 @@ export const AuthProvider = ({ children }) => {
       if (axios.defaults?.headers?.common) {
         delete axios.defaults.headers.common['Authorization'];
       }
-      bindTab();
       setUser(null);
       setIsAuthenticated(false);
     }
@@ -812,7 +816,8 @@ export const AuthProvider = ({ children }) => {
   // interceptor sends the right header. Codex P2 on PR #246 follow-up.
   const getAccessToken = () => {
     if (refusesOtherAccount()) return null;
-    return (USE_COOKIE_AUTH && getInMemoryAccessToken()) || storage.getAccessToken();
+    return (USE_COOKIE_AUTH && getInMemoryAccessToken())
+      || (ignoresStoredTokens() ? null : storage.getAccessToken());
   };
 
   const value = {

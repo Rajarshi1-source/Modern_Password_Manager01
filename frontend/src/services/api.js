@@ -3,7 +3,7 @@ import DeviceFingerprint from '../utils/deviceFingerprint';
 import { attachGeolocationInterceptor } from './geolocation';
 import { authHeader } from '../utils/authHeader';
 import { clearTokensOfEndedSession } from '../utils/authStorage';
-import { checkAccount, ignoresStoredTokens, isPageKept, refusesOtherAccount } from '../utils/keepPage';
+import { checkAccount, staysAfter401 } from '../utils/keepPage';
 
 // `x || '30000'` alone has a real gap: the STRING '0' is truthy, so
 // VITE_API_TIMEOUT=0 would survive that fallback and parse to the number 0 --
@@ -87,7 +87,7 @@ api.interceptors.request.use(async (config) => {
 // redirect. The 401 is about the session that sent the request: the stored tokens
 // of a newer sign-in, made in another tab, stay.
 const clearAuthState = (error) => {
-  if (!ignoresStoredTokens()) clearTokensOfEndedSession(error.config?.headers?.Authorization);
+  clearTokensOfEndedSession(error.config?.headers?.Authorization);
   DeviceFingerprint.clear();
 };
 
@@ -103,7 +103,7 @@ api.interceptors.response.use(
     // expired session, and the page shows it. An open view that must not be lost
     // (utils/keepPage.js) stays; its next own request refreshes the token.
     if (error.response && error.response.status === 401 && !error.config?._noAuthRedirect) {
-      if (isPageKept() || refusesOtherAccount()) return Promise.reject(error);
+      if (staysAfter401()) return Promise.reject(error);
       clearAuthState(error);
 
       // Redirect to login if not already there
@@ -328,8 +328,7 @@ const ApiService = {
       console.error('Status:', error.response.status);
       
       // Handle authentication errors
-      if (error.response.status === 401 && !error.config?._noAuthRedirect
-        && !isPageKept() && !refusesOtherAccount()) {
+      if (error.response.status === 401 && !error.config?._noAuthRedirect && !staysAfter401()) {
         clearAuthState(error);
         window.location.href = '/login';
       }

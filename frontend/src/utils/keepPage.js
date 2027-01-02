@@ -16,10 +16,12 @@ import { isCookieRefused, refuseCookie } from './authStorage';
 let views = 0;
 let owner; // the Authorization header of the account the tab belongs to
 let over; // the header of its session, once that has ended while a view was open
+let signedOut = false; // by the user, in this tab
 
 /** Whether this tab shows the sign-in form instead of the account signed in in another
- *  tab: the stored tokens are not its own, for background requests either. */
-export const ignoresStoredTokens = () => !owner && isCookieRefused();
+ *  tab, or after a sign-out here: the stored tokens are not its own, for background
+ *  requests either. */
+export const ignoresStoredTokens = () => !owner && (signedOut || isCookieRefused());
 
 /** The Authorization header of the session stored now, whichever account it is of. */
 export const currentHeader = () => {
@@ -28,10 +30,18 @@ export const currentHeader = () => {
   return token ? `Bearer ${token}` : undefined;
 };
 
-/** Called when this tab signs in, and without a header when it signs out. */
+/** Called when this tab signs in; without a header it is as newly opened. */
 export const bindTab = (authorization) => {
   owner = authorization;
   over = undefined;
+  signedOut = false;
+};
+
+/** Called when this tab signs out. Until it signs in again or is reloaded, a token
+ *  stored from now on is another tab's. */
+export const signOutTab = () => {
+  bindTab();
+  signedOut = true;
 };
 
 /** Whether another account than the tab's is signed in, say from another tab. */
@@ -69,6 +79,10 @@ export const keepPage = () => {
 };
 
 export const isPageKept = () => views > 0;
+
+/** Whether a 401 must neither reload the page nor end the session stored now: the page is
+ *  kept, is left already, or shows the sign-in form. */
+export const staysAfter401 = () => isPageKept() || refusesOtherAccount() || ignoresStoredTokens();
 
 /** The header of the tab's account, for comparing accounts, or undefined. */
 export const pageOwner = () => owner;

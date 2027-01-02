@@ -152,7 +152,7 @@ test('tabs of one account share a refreshed token and a sign-out', async ({ brow
   test.setTimeout(180000);
   const context = await browser.newContext();
   const tab1 = await context.newPage();
-  await signupAndLogin(tab1, { baseUrl, emailPrefix: 'tab-same' });
+  const account = await signupAndLogin(tab1, { baseUrl, emailPrefix: 'tab-same' });
   const tab2 = await context.newPage();
   await tab2.goto(`${baseUrl}/`);
   await tab2.getByTestId('login-success-status').waitFor({ timeout: 30000 });
@@ -172,4 +172,10 @@ test('tabs of one account share a refreshed token and a sign-out', async ({ brow
   await expireToken(tab1); // in cookie mode its own token is good until then
   await saveItem(tab1, 'After a sign-out');
   await expect(tab1.locator('#login-email')).toBeVisible({ timeout: 20000 });
+
+  // Without a reload in between.
+  await signIn(tab2, account);
+  await expect(async () => {
+    await saveItemOk(tab2, 'After signing in again');
+  }).toPass({ timeout: 30000 });
 });

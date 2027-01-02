@@ -10,7 +10,7 @@
 
 import { getWsTicket } from './wsTicket';
 import { logSafe } from '../utils/logSafe';
-import { isOtherAccount } from '../utils/keepPage';
+import { ignoresStoredTokens, isOtherAccount } from '../utils/keepPage';
 
 const API_BASE = '/api/neuro-feedback';
 
@@ -38,7 +38,7 @@ class NeuroFeedbackService {
     // legacy `access_token` key was never set, so requests went out as
     // `Bearer null` and 401'd. Read the real key, matching the sibling
     // Bearer services (biometricLivenessService, darkProtocolService).
-    const token = isOtherAccount() ? null : localStorage.getItem('token');
+    const token = isOtherAccount() || ignoresStoredTokens() ? null : localStorage.getItem('token');
     return {
       'Authorization': `Bearer ${token}`,
       'Content-Type': 'application/json',

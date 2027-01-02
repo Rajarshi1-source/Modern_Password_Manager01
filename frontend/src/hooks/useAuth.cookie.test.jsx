@@ -440,6 +440,25 @@ describe('a cookie sign-out', () => {
     expect(result.current.isAuthenticated).toBe(false);
   });
 
+  it('does not open the cookie session of another tab for a background request', async () => {
+    const { result } = renderHook(() => hook.useAuth(), { wrapper: hook.AuthProvider });
+    (await waitFor(REFRESH)).answer(200, { access: FRESH });
+    await until(() => expect(result.current.isAuthenticated).toBe(true));
+    await act(async () => {
+      const signedOut = result.current.logout();
+      (await waitFor(LOGOUT)).answer(200);
+      await signedOut;
+    });
+    const adapter = axios.defaults.adapter;
+    axios.defaults.adapter = (config) => adapter(config.url === '/api/a/'
+      ? { ...config, headers: { Authorization: `Bearer ${OLD}` } } : config); // answered with 401
+    const status = axios.get('/api/a/').catch((err) => err.response.status);
+    await settled();
+    await settled();
+    expect(sent.filter((r) => r.url === REFRESH)).toHaveLength(1); // the one of the start
+    expect(await status).toBe(401);
+  });
+
   it.each([[200, true], [503, false]])('answered with %s reports %s', async (status, ended) => {
     const signedOut = cookie.logoutWithCookie();
     (await waitFor(LOGOUT)).answer(status);
