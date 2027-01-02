@@ -392,4 +392,7 @@ class TimeLockBeatScheduleRegistryTests(TestCase):
             if entry['task'].startswith('time_lock.')
         }
         self.assertEqual(scheduled, {'time_lock.check_expired_capsules'})
+        # It shared its entry name with a time-lock job, which kept it from running.
+        self.assertNotIn('smart_contracts.tasks.check_dead_mans_switches',
+                         [entry['task'] for entry in app.conf.beat_schedule.values()])
         self.assertIn('time_lock.check_expired_capsules', app.tasks)
