@@ -1,40 +1,76 @@
 import { AxiosError } from 'axios';
 import { userIdOf } from '../services/cookieAuthService';
-import { authHeader } from './authHeader';
+import { getAccessToken } from '../services/tokenStore';
+import { isCookieRefused, refuseCookie } from './authStorage';
 
 /**
- * Views that hold the only copy of something, such as a typed secret or the key from
- * a link. While one is open, a request that finds the session ended, also a background
- * one, must not leave the page.
+ * The account this tab belongs to, and views that hold the only copy of something, such
+ * as a typed secret or the key from a link.
+ *
+ * All tabs share the tokens in localStorage, so another tab can replace them with another
+ * account's. This tab still shows, and holds the vault key of, the account it signed in
+ * to: it sends nothing as the other one, and is left for the sign-in form, which drops the
+ * key. While a view is open, neither that nor a request that finds the session ended, also
+ * a background one, may leave the page; it is left when the view closes.
  */
 let views = 0;
-let owner; // the Authorization header of the account the page belongs to
-let over; // the header of its session, once that has ended
+let owner; // the Authorization header of the account the tab belongs to
+let over; // the header of its session, once that has ended while a view was open
 
-/** Whether another account than the kept page's is signed in, say from another tab. */
-export const isOtherAccount = (current = authHeader().Authorization) => Boolean(
+/** Whether this tab shows the sign-in form instead of the account signed in in another
+ *  tab: the stored tokens are not its own, for background requests either. */
+export const ignoresStoredTokens = () => !owner && isCookieRefused();
+
+/** The Authorization header of the session stored now, whichever account it is of. */
+export const currentHeader = () => {
+  const token = getAccessToken() || (ignoresStoredTokens() ? null
+    : localStorage.getItem('accessToken') || localStorage.getItem('token'));
+  return token ? `Bearer ${token}` : undefined;
+};
+
+/** Called when this tab signs in, and without a header when it signs out. */
+export const bindTab = (authorization) => {
+  owner = authorization;
+  over = undefined;
+};
+
+/** Whether another account than the tab's is signed in, say from another tab. */
+export const isOtherAccount = (current = currentHeader()) => Boolean(
   owner && current && current !== owner && userIdOf(current) !== userIdOf(owner),
 );
 
-/** For useEffect: holds the page, for the account signed in now, until the returned
- *  function is called. The page has the vault key of that account, so it is left then
+const leave = () => {
+  if (isOtherAccount()) {
+    // Without this the reloaded page would open the other account.
+    try { refuseCookie(); } catch { /* full storage: the key must go all the same */ }
+  }
+  window.location.href = '/';
+};
+
+/** As `isOtherAccount`. If so, the tab is left, unless a view keeps it open for now. */
+export const refusesOtherAccount = (current) => {
+  if (!isOtherAccount(current)) return false;
+  if (!views) leave();
+  return true;
+};
+
+/** For useEffect: holds the page until the returned function is called. It is left then
  *  if its session is over or another account signed in. */
 export const keepPage = () => {
   views += 1;
-  if (!owner) owner = authHeader().Authorization;
+  if (!owner) owner = currentHeader();
   return () => {
     views -= 1;
     if (views > 0) return;
-    const leave = over || isOtherAccount();
-    owner = undefined;
+    const mustLeave = over || isOtherAccount();
     over = undefined;
-    if (leave) window.location.href = '/';
+    if (mustLeave) leave();
   };
 };
 
 export const isPageKept = () => views > 0;
 
-/** The header of the kept page's account, for comparing accounts, or undefined. */
+/** The header of the tab's account, for comparing accounts, or undefined. */
 export const pageOwner = () => owner;
 
 /** The session of the kept page is over.
@@ -43,13 +79,14 @@ export const leaveWhenReleased = (authorization) => {
   if (views) over = authorization || owner; // no owner: nobody was signed in
 };
 
-/** For request interceptors, once the Authorization header is set: a kept page goes on as
+/** For request interceptors, once the Authorization header is set: the tab goes on as
  *  usual when its account signs in again, and sends nothing as another one that did. */
 export const checkAccount = (config) => {
-  const current = config.headers.Authorization;
-  if (!views || !current) return;
-  if (!owner) owner = current;
-  if (isOtherAccount(current)) {
+  // authHeader() leaves the header out for another account: that must not go out unsigned.
+  const current = config.headers.Authorization || currentHeader();
+  if (!current) return;
+  if (views && !owner) owner = current;
+  if (refusesOtherAccount(current)) {
     config._retry = true; // no refresh: it would be the other account's
     config._noAuthRedirect = true;
     throw new AxiosError('Another account signed in',
