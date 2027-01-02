@@ -155,6 +155,9 @@ spec:
   # is a slow-forming problem, not one that needs sub-hour detection. Clear
   # of cleanup-old-logs (Sun 04:00) and db-backup (daily 03:30).
   schedule: "0 6 * * *"  # Daily 06:00 UTC
+  # Off while the release jobs are not scheduled (security/tasks/time_lock_tasks.py):
+  # every overdue will would make this fail each day. Turn it on together with them.
+  suspend: true
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

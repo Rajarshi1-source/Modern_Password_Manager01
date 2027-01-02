@@ -546,13 +546,9 @@ app.conf.update(
 # Time-Lock: Password Will / Dead Man's Switch / Escrow
 # =============================================================================
 #
-# `time_lock_tasks.py` defines its own CELERY_BEAT_SCHEDULE dict (4 entries:
-# check_capsule_unlocks, check_dead_mans_switches, check_expired_capsules,
-# check_escrow_deadlines), already correctly named (`time_lock.<func>`,
-# matching each task's own `@shared_task(name=...)` exactly) and already
-# imported by security/tasks/__init__.py as TIME_LOCK_BEAT_SCHEDULE -- but
-# nothing had ever merged it into this file's beat_schedule above, so none of
-# the four were ever actually scheduled despite being fully implemented.
+# `time_lock_tasks.py` defines its own CELERY_BEAT_SCHEDULE dict, imported by
+# security/tasks/__init__.py as TIME_LOCK_BEAT_SCHEDULE. The three tasks that
+# release something are left out of it on purpose: see the note there.
 #
 # Merged via `on_after_finalize` rather than a plain import above: this
 # module is imported eagerly as a side effect of `password_manager/__init__.py`
@@ -572,18 +568,10 @@ app.conf.update(
 # lookup, well after django.setup() has completed in normal boot), the same
 # safe point `autodiscover_tasks()`'s own deferred imports rely on.
 #
-# SAFETY NOTE FOR DEPLOYMENT (not something this merge can fix from the code
-# alone): `check-dead-mans-switches` and `check-escrow-deadlines` have real,
-# externally-visible effects the first time they run --
-# `trigger_password_will` unlocks a capsule and emails beneficiaries;
-# `check_escrow_deadlines` can auto-release an escrow and email all parties.
-# Because this beat entry has never existed, ANY PasswordWill
-# (is_active=True, is_triggered=False, deadline already elapsed) or
-# EscrowAgreement (is_released=False, approval_deadline already elapsed)
-# sitting in production today will all fire in a single batch on the first
-# tick after this deploys, rather than each having fired individually at its
-# own due date. Check for a backlog before deploying -- see
-# docs/time-lock-beat-schedule-plan.md §3 for the query.
+# SAFETY NOTE for the deploy that schedules those three again: every overdue
+# PasswordWill and EscrowAgreement would fire in a single batch on the first
+# tick, with e-mails to real people. Run `manage.py check_time_lock_backlog`
+# before it.
 
 
 # =============================================================================

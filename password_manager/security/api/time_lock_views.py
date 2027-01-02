@@ -3,14 +3,17 @@ Time-Lock Encryption API Views
 ===============================
 
 API endpoints for time-lock capsules, password wills, and escrows.
+
+Nothing here creates one: that took the plain secret, and the server could read it.
+Creating comes back when the browser encrypts the secret. Until then the
+owner of an old capsule in server mode opens it with `chemical/unlock-capsule/`, which
+returns what is inside.
 """
 
 import logging
-from datetime import timedelta
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.contrib.auth.models import User
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -21,14 +24,13 @@ from ..models import (
     PasswordWill, EscrowAgreement
 )
 from ..serializers.time_lock_serializers import (
-    TimeLockCapsuleSerializer, CapsuleCreateSerializer,
+    TimeLockCapsuleSerializer,
     BeneficiarySerializer, BeneficiaryCreateSerializer,
     VDFProofSerializer, VDFVerifySerializer,
-    PasswordWillSerializer, PasswordWillCreateSerializer,
-    EscrowAgreementSerializer, EscrowCreateSerializer,
+    PasswordWillSerializer,
+    EscrowAgreementSerializer,
     CapsuleStatusSerializer, UnlockCapsuleSerializer
 )
-from ..services.time_lock_service import time_lock_service, TimeLockMode
 from ..services.vdf_service import vdf_service, VDFParams, VDFOutput
 
 logger = logging.getLogger(__name__)
@@ -39,7 +41,7 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 class CapsuleListView(APIView):
-    """List and create time-lock capsules."""
+    """List time-lock capsules."""
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
@@ -64,55 +66,6 @@ class CapsuleListView(APIView):
             'locked_count': capsules.filter(status='locked').count(),
             'unlocked_count': capsules.filter(status='unlocked').count()
         })
-    
-    def post(self, request):
-        """Create a new time-lock capsule."""
-        serializer = CapsuleCreateSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        
-        data = serializer.validated_data
-        
-        # Create time-lock using service
-        mode = TimeLockMode(data['mode'])
-        secret_bytes = data['secret_data'].encode('utf-8')
-        
-        lock_result = time_lock_service.create_time_lock(
-            data=secret_bytes,
-            delay_seconds=data['delay_seconds'],
-            mode=mode
-        )
-        
-        # Create database record
-        capsule = TimeLockCapsule.objects.create(
-            owner=request.user,
-            title=data['title'],
-            description=data.get('description', ''),
-            mode=data['mode'],
-            capsule_type=data['capsule_type'],
-            delay_seconds=data['delay_seconds'],
-            unlock_at=timezone.now() + timedelta(seconds=data['delay_seconds']),
-            encrypted_data=lock_result.encrypted_data if hasattr(lock_result, 'encrypted_data') else b'',
-            encryption_key_encrypted=lock_result.encryption_key_encrypted if hasattr(lock_result, 'encryption_key_encrypted') else b'',
-            puzzle_n=str(lock_result.n) if hasattr(lock_result, 'n') else '',
-            puzzle_a=str(lock_result.a) if hasattr(lock_result, 'a') else '',
-            puzzle_t=lock_result.t if hasattr(lock_result, 't') else None,
-        )
-        
-        # Add beneficiaries if provided
-        for ben_data in data.get('beneficiaries', []):
-            CapsuleBeneficiary.objects.create(
-                capsule=capsule,
-                email=ben_data.get('email'),
-                name=ben_data.get('name', ''),
-                relationship=ben_data.get('relationship', ''),
-                access_level=ben_data.get('access_level', 'view'),
-            )
-        
-        return Response(
-            TimeLockCapsuleSerializer(capsule).data,
-            status=status.HTTP_201_CREATED
-        )
 
 
 class CapsuleDetailView(APIView):
@@ -360,7 +313,7 @@ class BeneficiaryDetailView(APIView):
 # =============================================================================
 
 class PasswordWillListView(APIView):
-    """Manage password wills."""
+    """List password wills."""
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
@@ -378,69 +331,6 @@ class PasswordWillListView(APIView):
             'total_count': wills.count(),
             'active_count': active_count
         })
-    
-    def post(self, request):
-        """Create a new password will."""
-        serializer = PasswordWillCreateSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        
-        data = serializer.validated_data
-        
-        # Calculate delay based on trigger type
-        if data['trigger_type'] == 'inactivity':
-            delay_seconds = data['inactivity_days'] * 86400
-        elif data['trigger_type'] == 'date':
-            delay_seconds = int((data['target_date'] - timezone.now()).total_seconds())
-        else:
-            delay_seconds = 86400 * 365  # Manual: 1 year max
-        
-        # Create capsule first
-        secret_bytes = data['secret_data'].encode('utf-8')
-        
-        lock_result = time_lock_service.create_time_lock(
-            data=secret_bytes,
-            delay_seconds=delay_seconds,
-            mode=TimeLockMode.SERVER
-        )
-        
-        capsule = TimeLockCapsule.objects.create(
-            owner=request.user,
-            title=data['title'],
-            description=data.get('description', ''),
-            mode='server',
-            capsule_type='will',
-            delay_seconds=delay_seconds,
-            unlock_at=timezone.now() + timedelta(seconds=delay_seconds),
-            encrypted_data=lock_result.encrypted_data if hasattr(lock_result, 'encrypted_data') else b'',
-            encryption_key_encrypted=lock_result.encryption_key_encrypted if hasattr(lock_result, 'encryption_key_encrypted') else b'',
-        )
-        
-        # Add beneficiaries
-        for ben_data in data['beneficiaries']:
-            CapsuleBeneficiary.objects.create(
-                capsule=capsule,
-                email=ben_data.get('email'),
-                name=ben_data.get('name', ''),
-                relationship=ben_data.get('relationship', ''),
-                access_level=ben_data.get('access_level', 'full'),
-            )
-        
-        # Create will
-        will = PasswordWill.objects.create(
-            owner=request.user,
-            capsule=capsule,
-            trigger_type=data['trigger_type'],
-            inactivity_days=data.get('inactivity_days'),
-            target_date=data.get('target_date'),
-            check_in_reminder_days=data.get('check_in_reminder_days', 7),
-            notes=data.get('notes', '')
-        )
-        
-        return Response(
-            PasswordWillSerializer(will).data,
-            status=status.HTTP_201_CREATED
-        )
 
 
 class PasswordWillCheckInView(APIView):
@@ -481,7 +371,7 @@ class PasswordWillCheckInView(APIView):
 # =============================================================================
 
 class EscrowListView(APIView):
-    """Manage escrow agreements."""
+    """List escrow agreements."""
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
@@ -502,62 +392,6 @@ class EscrowListView(APIView):
             'owned_escrows': serializer.data,
             'party_escrows': party_serializer.data
         })
-    
-    def post(self, request):
-        """Create a new escrow agreement."""
-        serializer = EscrowCreateSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        
-        data = serializer.validated_data
-        
-        # Calculate delay
-        if data.get('unlock_date'):
-            delay_seconds = int((data['unlock_date'] - timezone.now()).total_seconds())
-        else:
-            delay_seconds = 86400 * 30  # Default 30 days
-        
-        # Create capsule
-        secret_bytes = data['secret_data'].encode('utf-8')
-        
-        lock_result = time_lock_service.create_time_lock(
-            data=secret_bytes,
-            delay_seconds=delay_seconds,
-            mode=TimeLockMode.SERVER
-        )
-        
-        capsule = TimeLockCapsule.objects.create(
-            owner=request.user,
-            title=data['title'],
-            description=data.get('description', ''),
-            mode='server',
-            capsule_type='escrow',
-            delay_seconds=delay_seconds,
-            unlock_at=data.get('unlock_date') or (timezone.now() + timedelta(days=30)),
-            encrypted_data=lock_result.encrypted_data if hasattr(lock_result, 'encrypted_data') else b'',
-            encryption_key_encrypted=lock_result.encryption_key_encrypted if hasattr(lock_result, 'encryption_key_encrypted') else b'',
-        )
-        
-        # Create escrow
-        escrow = EscrowAgreement.objects.create(
-            capsule=capsule,
-            title=data['title'],
-            description=data.get('description', ''),
-            release_condition=data['release_condition'],
-            approval_deadline=data.get('approval_deadline'),
-            dispute_resolution_email=data.get('dispute_resolution_email', ''),
-        )
-        
-        # Add parties
-        for email in data['party_emails']:
-            user = User.objects.filter(email=email).first()
-            if user:
-                escrow.parties.add(user)
-        
-        return Response(
-            EscrowAgreementSerializer(escrow).data,
-            status=status.HTTP_201_CREATED
-        )
 
 
 class EscrowApproveView(APIView):

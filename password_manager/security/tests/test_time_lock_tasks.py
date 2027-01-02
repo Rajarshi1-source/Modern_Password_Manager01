@@ -368,8 +368,8 @@ class CheckEscrowDeadlinesTaskTests(TestCase):
 
 
 class TimeLockBeatScheduleRegistryTests(TestCase):
-    """The actual regression this whole fix is about: celery.py must
-    schedule these 4 tasks, and each name must resolve.
+    """Nobody can open what the three release tasks release, and their e-mails link to
+    a page that does not exist, so only the clean-up may be scheduled.
 
     `time_lock_tasks.py` is unconditionally imported by
     `security/tasks/__init__.py` (no lazy/conditional import, unlike Dark
@@ -380,22 +380,16 @@ class TimeLockBeatScheduleRegistryTests(TestCase):
     runner has loaded the app.
     """
 
-    def test_time_lock_beat_schedule_merged_and_resolves(self):
+    def test_only_the_clean_up_is_scheduled(self):
         from password_manager.celery import app
 
         app.autodiscover_tasks(force=True)
         import security.tasks  # noqa: F401
         app.finalize()
 
-        expected = {
-            'check-capsule-unlocks': 'time_lock.check_capsule_unlocks',
-            'check-dead-mans-switches': 'time_lock.check_dead_mans_switches',
-            'check-expired-capsules': 'time_lock.check_expired_capsules',
-            'check-escrow-deadlines': 'time_lock.check_escrow_deadlines',
+        scheduled = {
+            entry['task'] for entry in app.conf.beat_schedule.values()
+            if entry['task'].startswith('time_lock.')
         }
-
-        for entry, task_name in expected.items():
-            with self.subTest(entry=entry):
-                self.assertIn(entry, app.conf.beat_schedule)
-                self.assertEqual(app.conf.beat_schedule[entry]['task'], task_name)
-                self.assertIn(task_name, app.tasks)
+        self.assertEqual(scheduled, {'time_lock.check_expired_capsules'})
+        self.assertIn('time_lock.check_expired_capsules', app.tasks)

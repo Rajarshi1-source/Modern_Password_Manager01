@@ -3,6 +3,9 @@ Time-Lock Encryption Serializers
 =================================
 
 Serializers for time-lock capsules, beneficiaries, wills, and escrows.
+
+The create serializers are not used yet. They may only get a field for a secret that
+the browser has encrypted, never for a plain one.
 """
 
 from rest_framework import serializers
@@ -46,7 +49,6 @@ class CapsuleCreateSerializer(serializers.Serializer):
     """Input serializer for creating capsules."""
     title = serializers.CharField(max_length=255)
     description = serializers.CharField(required=False, allow_blank=True)
-    secret_data = serializers.CharField(help_text="The secret to time-lock")
     delay_seconds = serializers.IntegerField(
         min_value=60,
         max_value=31536000,  # 1 year
@@ -159,7 +161,6 @@ class PasswordWillCreateSerializer(serializers.Serializer):
     # Capsule info
     title = serializers.CharField(max_length=255)
     description = serializers.CharField(required=False, allow_blank=True)
-    secret_data = serializers.CharField(help_text="Passwords/secrets to pass on")
     
     # Trigger settings
     trigger_type = serializers.ChoiceField(
@@ -247,7 +248,6 @@ class EscrowCreateSerializer(serializers.Serializer):
     """Input serializer for creating escrow agreements."""
     title = serializers.CharField(max_length=255)
     description = serializers.CharField(required=False, allow_blank=True)
-    secret_data = serializers.CharField(help_text="Secret to escrow")
     
     release_condition = serializers.ChoiceField(
         choices=['date', 'all_approve', 'any_approve', 'majority', 'date_or_approve'],
