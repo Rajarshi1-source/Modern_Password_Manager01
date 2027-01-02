@@ -50,7 +50,10 @@ import {
   clearAccessToken,
 } from '../services/tokenStore';
 import { setSessionToken, clearStoredTokens, isCookieRefused, refuseCookie } from '../utils/authStorage';
-import { checkAccount, isOtherAccount, isPageKept, leaveWhenReleased, pageOwner } from '../utils/keepPage';
+import {
+  bindTab, checkAccount, currentHeader, ignoresStoredTokens, isPageKept, leaveWhenReleased, pageOwner,
+  refusesOtherAccount, signOutTab,
+} from '../utils/keepPage';
 import { signInWithVerifier } from '../services/loginVerifier';
 
 // Opt-in feature flag for the HttpOnly-cookie refresh-token flow.
@@ -138,7 +141,17 @@ const onTokenRefreshed = (newAccessToken, outage) => {
 const isOutage = (error) => error?.name === 'AbortError' || (axios.isAxiosError(error)
   && (!error.response || error.response.status === 429 || error.response.status >= 500));
 
+/** Whether a stored token is of a sign-in in another tab, to another account than this tab's. */
+const isOtherTabs = (token) => {
+  const mine = userIdOf(pageOwner());
+  const stored = userIdOf(token);
+  return Boolean(mine && stored && stored !== mine);
+};
+
 const refreshAccessToken = async () => {
+  // On the sign-in form: another tab's session is not this tab's to renew, or to end.
+  if (ignoresStoredTokens()) throw new SessionChangedError();
+
   // Read before any wait: a token stored later is from another sign-in, and must
   // not answer the requests of this one.
   const refreshToken = storage.getRefreshToken();
@@ -185,6 +198,8 @@ const refreshAccessToken = async () => {
   }
 
   if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
+
+  if (isOtherTabs(refreshToken)) throw new SessionChangedError();
 
   if (!refreshToken) {
     throw new Error('No refresh token available');
@@ -243,16 +258,15 @@ const revokeStoredSession = async (refreshToken) => {
 // without an Authorization header and 401'd.
 axios.interceptors.request.use(
   (config) => {
-    const accessToken = USE_COOKIE_AUTH
-      ? (getInMemoryAccessToken() || storage.getAccessToken())
-      : storage.getAccessToken();
+    const accessToken = (USE_COOKIE_AUTH && getInMemoryAccessToken())
+      || (ignoresStoredTokens() ? null : storage.getAccessToken());
 
     if (accessToken) {
       config.headers.Authorization = `Bearer ${accessToken}`;
     }
 
-    // Renewing or ending a stored session is not a request of the page.
-    if (!_isRefreshUrl(config)) checkAccount(config);
+    // Renewing or ending a stored session, or starting one, is not a request of the page.
+    if (!_isRefreshUrl(config) && !_isSignInUrl(config)) checkAccount(config);
     return config;
   },
   (error) => Promise.reject(error)
@@ -342,7 +356,7 @@ axios.interceptors.response.use(
 
     // If 401 and haven't retried yet
     if (error.response?.status === 401 && !originalRequest._retry) {
-      if (isOtherAccount()) {
+      if (refusesOtherAccount()) {
         // The stored refresh token is that account's, not this request's.
         originalRequest._noAuthRedirect = true;
         return Promise.reject(error);
@@ -433,6 +447,7 @@ export const AuthProvider = ({ children }) => {
   // Signs in with stored tokens as a reload would, but keeps the page's memory.
   const restoreSession = useCallback(() => {
     clearAccessToken(); // a cookie sign-in's, perhaps to another account; a reload drops it too
+    bindTab();
     setIsLoading(true);
     setSessionStarts((count) => count + 1);
   }, []);
@@ -477,6 +492,7 @@ export const AuthProvider = ({ children }) => {
         // bootstrap request must reach the catch below and clear it.
         const resp = await axios.get('/api/auth/me/', { _isBootstrap: true, timeout: 30000 });
         if (!cancelled) {
+          bindTab(resp.config?.headers?.Authorization || currentHeader());
           setUser(resp.data);
           setIsAuthenticated(true);
         }
@@ -492,13 +508,14 @@ export const AuthProvider = ({ children }) => {
       // cleanup for upgrading users.
       localStorage.removeItem(LEGACY_USER_KEY);
 
+      if (isCookieRefused()) {
+        // Not the stored tokens either: they are another tab's sign-in too.
+        setIsLoading(false);
+        return;
+      }
+
       // ─── Cookie path ──────────────────────────────────────────
       if (USE_COOKIE_AUTH) {
-        if (isCookieRefused()) {
-          // Not the stored tokens either: they are another tab's sign-in too.
-          setIsLoading(false);
-          return;
-        }
         try {
           // Only the token the path below can sign in with outranks the cookie: an
           // OAuth sign-in stores it and reloads. The older `token` key is not read there.
@@ -513,7 +530,10 @@ export const AuthProvider = ({ children }) => {
               // valid so mark authenticated and let consumers handle
               // null user gracefully. A 401 here is unexpected but
               // mirror the legacy-path behavior: stay signed out.
-              if (meRes.status !== 401) setIsAuthenticated(true);
+              if (meRes.status !== 401) {
+                bindTab(`Bearer ${access}`);
+                setIsAuthenticated(true);
+              }
             }
             setIsLoading(false);
             return;
@@ -572,6 +592,7 @@ export const AuthProvider = ({ children }) => {
         // failed transiently. Mark authenticated so navigation
         // doesn't bounce the user to login; user-dependent
         // components handle null gracefully.
+        bindTab(`Bearer ${accessToken}`);
         setIsAuthenticated(true);
       }
 
@@ -612,11 +633,13 @@ export const AuthProvider = ({ children }) => {
 
         // The master password never leaves the browser: sign-in sends the
         // login verifier derived from it (services/loginVerifier.js).
-        const { user: userData } = await signInWithVerifier(loginWithCookie, {
+        const { access, user: userData } = await signInWithVerifier(loginWithCookie, {
           username: credentials.email || credentials.username,
           masterPassword: credentials.password,
           allowLegacy: Boolean(credentials.allowLegacyMigration),
         });
+        bindTab(`Bearer ${access}`);
+
         let userProfile = userData;
         if (!userProfile) {
           try {
@@ -649,6 +672,7 @@ export const AuthProvider = ({ children }) => {
 
       storage.setAccessToken(access);
       storage.setRefreshToken(refresh);
+      bindTab(`Bearer ${access}`);
 
       let userProfile = userData;
       if (!userProfile) {
@@ -686,32 +710,31 @@ export const AuthProvider = ({ children }) => {
   const logout = useCallback(async () => {
     let ended = true;
     try {
+      // localStorage goes first: the request can wait for another tab, and
+      // tokens stored by then are from a later sign-in there. An OAuth sign-in
+      // is a stored one in cookie mode too, so its session is ended as well. One
+      // to another account than this tab's is another tab's: it stays, and this
+      // tab does not open it next.
+      let refreshToken = null;
+      try {
+        refreshToken = storage.getRefreshToken();
+        if (isOtherTabs(refreshToken || storage.getAccessToken())) {
+          refreshToken = null;
+          refuseCookie();
+        } else {
+          storage.clearAll();
+        }
+      } catch { /* the server must still end the session */ }
+      // Before the wait: a background request refused meanwhile must not reload the page.
+      signOutTab();
       if (USE_COOKIE_AUTH) {
         // logoutWithCookie hits /api/auth/cookie/token/logout/ which
         // blacklists the refresh token (when the SimpleJWT blacklist
         // app is installed) and clears the HttpOnly cookie. It also
         // clears the in-memory access token via tokenStore.
-        //
-        // localStorage goes first: the request can wait for another tab, and
-        // tokens stored by then are from a later sign-in there. An OAuth sign-in
-        // is a stored one in this mode too, so its session is ended as well. One
-        // to another account than this tab's cookie session is another tab's: it
-        // stays, and this tab does not open it next.
-        let refreshToken = null;
-        try {
-          refreshToken = storage.getRefreshToken();
-          const mine = userIdOf(getInMemoryAccessToken());
-          const stored = userIdOf(refreshToken);
-          if (mine && stored && stored !== mine) {
-            refreshToken = null;
-            refuseCookie();
-          } else {
-            storage.clearAll();
-          }
-        } catch { /* the server must still end the session */ }
         [ended] = await Promise.all([logoutWithCookie(), revokeStoredSession(refreshToken)]);
       } else {
-        await revokeStoredSession(storage.getRefreshToken());
+        await revokeStoredSession(refreshToken);
       }
     } catch (error) {
       console.error('Logout error:', error);
@@ -726,8 +749,7 @@ export const AuthProvider = ({ children }) => {
       // silently logs them back in. Codex P2 #2 on PR #246
       // follow-up caught this — logout must be the same idempotent
       // "wipe ALL credential surfaces" in both modes.
-      // (Cookie mode did it above, before the request, for its own account's.)
-      if (!USE_COOKIE_AUTH) storage.clearAll();
+      // (Done above, before the request, for this tab's own account.)
       // Clear any default Authorization header that OAuth flows may have set;
       // leaving it behind would cause the next request to carry a stale token
       // that is no longer in storage.
@@ -792,9 +814,11 @@ export const AuthProvider = ({ children }) => {
   // — without this fallback, fetch-service callers in legacy-fallback
   // sessions would build `Bearer null` even though the axios
   // interceptor sends the right header. Codex P2 on PR #246 follow-up.
-  const getAccessToken = USE_COOKIE_AUTH
-    ? () => getInMemoryAccessToken() || storage.getAccessToken()
-    : storage.getAccessToken;
+  const getAccessToken = () => {
+    if (refusesOtherAccount()) return null;
+    return (USE_COOKIE_AUTH && getInMemoryAccessToken())
+      || (ignoresStoredTokens() ? null : storage.getAccessToken());
+  };
 
   const value = {
     user,

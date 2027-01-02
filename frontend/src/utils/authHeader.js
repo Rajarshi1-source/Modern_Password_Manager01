@@ -1,4 +1,4 @@
-import { getAccessToken as getInMemoryAccessToken } from '../services/tokenStore';
+import { currentHeader, refusesOtherAccount } from './keepPage';
 
 /**
  * authHeader — build the Authorization header for the JWT-only backend.
@@ -11,7 +11,8 @@ import { getAccessToken as getInMemoryAccessToken } from '../services/tokenStore
  *   2. localStorage `accessToken` (useAuth email/password login);
  *   3. localStorage `token` (OAuth-callback / DID login).
  * When none is present (unauthenticated / post-logout) the header is omitted
- * entirely rather than sending a literal `Bearer null`.
+ * entirely rather than sending a literal `Bearer null`. So it is when another tab
+ * signed in to another account: see utils/keepPage.js.
  *
  * This is an auth-injection helper (the same role as the interceptor): it only
  * reads the token to place it on an outgoing request and never persists or logs
@@ -28,11 +29,8 @@ import { getAccessToken as getInMemoryAccessToken } from '../services/tokenStore
  *   when no token is present; spread into request headers.
  */
 export function authHeader() {
-  const token =
-    getInMemoryAccessToken() ||
-    localStorage.getItem('accessToken') ||
-    localStorage.getItem('token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const current = currentHeader();
+  return current && !refusesOtherAccount(current) ? { Authorization: current } : {};
 }
 
 export default authHeader;
