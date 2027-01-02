@@ -3,7 +3,7 @@ import DeviceFingerprint from '../utils/deviceFingerprint';
 import { attachGeolocationInterceptor } from './geolocation';
 import { authHeader } from '../utils/authHeader';
 import { clearTokensOfEndedSession } from '../utils/authStorage';
-import { checkAccount, isPageKept, refusesOtherAccount } from '../utils/keepPage';
+import { checkAccount, ignoresStoredTokens, isPageKept, refusesOtherAccount } from '../utils/keepPage';
 
 // `x || '30000'` alone has a real gap: the STRING '0' is truthy, so
 // VITE_API_TIMEOUT=0 would survive that fallback and parse to the number 0 --
@@ -87,7 +87,7 @@ api.interceptors.request.use(async (config) => {
 // redirect. The 401 is about the session that sent the request: the stored tokens
 // of a newer sign-in, made in another tab, stay.
 const clearAuthState = (error) => {
-  clearTokensOfEndedSession(error.config?.headers?.Authorization);
+  if (!ignoresStoredTokens()) clearTokensOfEndedSession(error.config?.headers?.Authorization);
   DeviceFingerprint.clear();
 };
 

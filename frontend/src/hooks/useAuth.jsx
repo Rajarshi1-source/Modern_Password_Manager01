@@ -195,10 +195,12 @@ const refreshAccessToken = async () => {
 
   if (storage.getRefreshToken() !== refreshToken) throw new SessionChangedError();
 
+  // Another tab's session is not this tab's to renew, or to end.
+  if (ignoresStoredTokens() || isOtherTabs(refreshToken)) throw new SessionChangedError();
+
   if (!refreshToken) {
     throw new Error('No refresh token available');
   }
-  if (isOtherTabs(refreshToken)) throw new SessionChangedError();
 
   try {
     const response = await axios.post('/api/auth/token/refresh/', {

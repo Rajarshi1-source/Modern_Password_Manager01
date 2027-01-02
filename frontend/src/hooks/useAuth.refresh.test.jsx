@@ -505,4 +505,19 @@ describe('a tab that is signed in, with its vault key in memory', () => {
     act(() => reloaded.current.restoreSession());
     await waitFor(() => expect(reloaded.current.isAuthenticated).toBe(true));
   });
+
+  it.each([
+    ['axios', save],
+    ['ApiService', () => ApiService.vault.create({}).catch(ApiService.handleError)],
+  ])('neither renews nor ends the other session from the sign-in form (%s)', async (_client, send) => {
+    store(2, 'other');
+    await save();
+    bindTab(); // the reload
+    axios.defaults.adapter = vi.fn((config) => (config.url === REFRESH_URL
+      ? answer(config, 200, { access: jwt(2, 'renewed') }) : answer(config, 401)));
+    await send();
+    expect(sent().map((c) => c.headers.Authorization)).toEqual([undefined]);
+    expect(stored()).toEqual([jwt(2, 'other'), jwt(2, 'other-refresh')]);
+    expect(isSignInForm()).toBe(true);
+  });
 });
