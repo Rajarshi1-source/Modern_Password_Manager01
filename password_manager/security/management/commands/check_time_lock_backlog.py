@@ -39,7 +39,9 @@ class Command(BaseCommand):
 
         now = timezone.now()
 
-        capsules = TimeLockCapsule.objects.all()
+        # Hybrid capsules were saved empty. Client ones count: the secret was sent in
+        # plain, and the row holds the whole puzzle, so the server can solve it.
+        capsules = TimeLockCapsule.objects.exclude(encrypted_data=b'')
         self.stdout.write(
             f'Capsules with a secret the server can read: {capsules.count()}, '
             f'of {capsules.values("owner").distinct().order_by().count()} owner(s).'

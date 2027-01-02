@@ -46,6 +46,13 @@ class CheckTimeLockBacklogCommandTests(TestCase):
         call_command('check_time_lock_backlog', stdout=out)
         self.assertIn('No backlog', out.getvalue())
 
+    def test_counts_client_capsules_but_not_empty_ones(self):
+        make_capsule(self.owner, 'general', mode='client', encryption_key_encrypted=b'')
+        make_capsule(self.owner, 'general', mode='hybrid', encrypted_data=b'', encryption_key_encrypted=b'')
+        out = StringIO()
+        call_command('check_time_lock_backlog', stdout=out)
+        self.assertIn('can read: 1, of 1 owner(s)', out.getvalue())
+
     def test_reports_overdue_inactivity_will(self):
         capsule = make_capsule(self.owner, 'will')
         will = PasswordWill.objects.create(
