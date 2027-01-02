@@ -383,12 +383,11 @@ app.conf.update(
         # Smart Contract Automation Tasks
         # =================================================================
         
-        # Check dead man's switch vaults (hourly)
-        'check-dead-mans-switches': {
-            'task': 'smart_contracts.tasks.check_dead_mans_switches',
-            'schedule': crontab(minute=0),  # Every hour
-        },
-        
+        # Not scheduled: smart_contracts.tasks.check_dead_mans_switches. A time-lock
+        # entry with the same name used to replace it here, so it did not run. Turning it
+        # on releases every overdue InheritancePlan and e-mails the people in it: review
+        # those rows first, and give the entry a name of its own.
+
         # Evaluate pending vault conditions (every 15 minutes)
         'evaluate-pending-conditions': {
             'task': 'smart_contracts.tasks.evaluate_pending_conditions',
